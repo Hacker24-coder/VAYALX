@@ -1,0 +1,847 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ==================== PRIMITIVE HELPERS ====================
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isBootstrappedAdmin() {
+      return isSignedIn() &&
+        request.auth.token.email_verified == true &&
+        request.auth.token.email.lower() in [
+          'dhiyanesh.earth@gmail.com',
+          'pasupathiraja2019@gmail.com',
+          'hsaravanan.mks2409@gmail.com',
+          'yashmahesh1804@gmail.com'
+        ];
+    }
+
+    function userDocPath(uid) {
+      return /databases/$(database)/documents/users/$(uid);
+    }
+
+    function hasUserDoc() {
+      return isSignedIn() && exists(userDocPath(request.auth.uid));
+    }
+
+    function currentUserRole() {
+      return hasUserDoc() ? get(userDocPath(request.auth.uid)).data.role : '';
+    }
+
+    function currentUserVerification() {
+      return hasUserDoc() ? get(userDocPath(request.auth.uid)).data.verificationStatus : '';
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() || (isSignedIn() && currentUserRole() == 'ADMIN');
+    }
+
+    function isFarmer() {
+      return isSignedIn() && currentUserRole() == 'FARMER';
+    }
+
+    function isVerifiedFarmer() {
+      return isFarmer() && currentUserVerification() == 'VERIFIED';
+    }
+
+    function isCustomer() {
+      return isSignedIn() && currentUserRole() == 'CUSTOMER';
+    }
+
+    function isDeliveryPartner() {
+      return isSignedIn() && currentUserRole() == 'DELIVERY_PARTNER';
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    // ==================== VALIDATION BLUEPRINTS ====================
+    function isValidUserAccount(data) {
+      return data.keys().hasAll(['userId', 'email', 'fullName', 'phone', 'role', 'district', 'verificationStatus', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'userId', 'email', 'fullName', 'phone', 'role', 'district', 'verificationStatus',
+          'photoData', 'landPhotoData', 'licensePhotoData', 'vehiclePhotoData',
+          'bankAccountHolderName', 'bankAccountNumber', 'bankIfscCode', 'bankName', 'bankVerificationStatus',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.userId is string && isValidId(data.userId) &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 120 &&
+        data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 80 &&
+        data.phone is string && data.phone.size() >= 8 && data.phone.size() <= 20 &&
+        data.role in ['FARMER', 'CUSTOMER', 'DELIVERY_PARTNER', 'ADMIN'] &&
+        data.district is string && data.district.size() >= 2 && data.district.size() <= 60 &&
+        data.verificationStatus in ['PENDING', 'VERIFIED', 'REJECTED'] &&
+        (!('photoData' in data) || (data.photoData is string && data.photoData.size() <= 120000)) &&
+        (!('landPhotoData' in data) || (data.landPhotoData is string && data.landPhotoData.size() <= 120000)) &&
+        (!('licensePhotoData' in data) || (data.licensePhotoData is string && data.licensePhotoData.size() <= 120000)) &&
+        (!('vehiclePhotoData' in data) || (data.vehiclePhotoData is string && data.vehiclePhotoData.size() <= 120000)) &&
+        (!('bankAccountHolderName' in data) || (data.bankAccountHolderName is string && data.bankAccountHolderName.size() <= 80)) &&
+        (!('bankAccountNumber' in data) || (data.bankAccountNumber is string && data.bankAccountNumber.size() <= 30)) &&
+        (!('bankIfscCode' in data) || (data.bankIfscCode is string && data.bankIfscCode.size() <= 20)) &&
+        (!('bankName' in data) || (data.bankName is string && data.bankName.size() <= 80)) &&
+        (!('bankVerificationStatus' in data) || data.bankVerificationStatus in ['PENDING', 'VERIFIED', 'REJECTED']) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidUserAccountUpdate(data) {
+      return data.keys().hasAll(['userId', 'email', 'fullName', 'phone', 'role', 'district', 'verificationStatus', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'userId', 'email', 'fullName', 'phone', 'role', 'district', 'verificationStatus',
+          'photoData', 'landPhotoData', 'licensePhotoData', 'vehiclePhotoData',
+          'bankAccountHolderName', 'bankAccountNumber', 'bankIfscCode', 'bankName', 'bankVerificationStatus',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.userId is string && isValidId(data.userId) &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 120 &&
+        data.fullName is string && (data.fullName.size() == 0 || (data.fullName.size() >= 2 && data.fullName.size() <= 80)) &&
+        data.phone is string && (data.phone.size() == 0 || (data.phone.size() >= 8 && data.phone.size() <= 20)) &&
+        data.role in ['FARMER', 'CUSTOMER', 'DELIVERY_PARTNER', 'ADMIN'] &&
+        data.district is string && (data.district.size() == 0 || (data.district.size() >= 2 && data.district.size() <= 60)) &&
+        data.verificationStatus in ['PENDING', 'VERIFIED', 'REJECTED'] &&
+        (!('photoData' in data) || (data.photoData is string && data.photoData.size() <= 120000)) &&
+        (!('landPhotoData' in data) || (data.landPhotoData is string && data.landPhotoData.size() <= 120000)) &&
+        (!('licensePhotoData' in data) || (data.licensePhotoData is string && data.licensePhotoData.size() <= 120000)) &&
+        (!('vehiclePhotoData' in data) || (data.vehiclePhotoData is string && data.vehiclePhotoData.size() <= 120000)) &&
+        (!('bankAccountHolderName' in data) || (data.bankAccountHolderName is string && data.bankAccountHolderName.size() <= 80)) &&
+        (!('bankAccountNumber' in data) || (data.bankAccountNumber is string && data.bankAccountNumber.size() <= 30)) &&
+        (!('bankIfscCode' in data) || (data.bankIfscCode is string && data.bankIfscCode.size() <= 20)) &&
+        (!('bankName' in data) || (data.bankName is string && data.bankName.size() <= 80)) &&
+        (!('bankVerificationStatus' in data) || data.bankVerificationStatus in ['PENDING', 'VERIFIED', 'REJECTED']) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidPrivateDoc(data) {
+      return data.keys().hasAll(['kind', 'primaryValue', 'updatedAt']) &&
+        data.keys().hasOnly(['kind', 'primaryValue', 'secondaryValue', 'notes', 'updatedAt']) &&
+        data.kind in ['PAYOUT', 'ADDRESSES', 'DELIVERY_DETAILS'] &&
+        data.primaryValue is string && data.primaryValue.size() <= 500 &&
+        (!('secondaryValue' in data) || (data.secondaryValue is string && data.secondaryValue.size() <= 500)) &&
+        (!('notes' in data) || (data.notes is string && data.notes.size() <= 500)) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidFarmerProfile(data) {
+      return data.keys().hasAll(['farmerId', 'farmerName', 'farmName', 'district', 'latitude', 'longitude', 'soilType', 'waterAvailability', 'verified', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['farmerId', 'farmerName', 'farmName', 'district', 'latitude', 'longitude', 'soilType', 'waterAvailability', 'bio', 'verified', 'status', 'photoData', 'createdAt', 'updatedAt']) &&
+        data.farmerId is string && isValidId(data.farmerId) &&
+        data.farmerName is string && data.farmerName.size() >= 2 && data.farmerName.size() <= 80 &&
+        data.farmName is string && data.farmName.size() >= 2 && data.farmName.size() <= 100 &&
+        data.district is string && data.district.size() >= 2 && data.district.size() <= 60 &&
+        data.latitude is number && data.latitude >= -90 && data.latitude <= 90 &&
+        data.longitude is number && data.longitude >= -180 && data.longitude <= 180 &&
+        data.soilType is string && data.soilType.size() >= 2 && data.soilType.size() <= 40 &&
+        data.waterAvailability is string && data.waterAvailability.size() >= 2 && data.waterAvailability.size() <= 40 &&
+        (!('bio' in data) || (data.bio is string && data.bio.size() <= 400)) &&
+        data.verified is bool &&
+        data.status in ['ACTIVE', 'SUSPENDED'] &&
+        (!('photoData' in data) || (data.photoData is string && data.photoData.size() <= 120000)) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidProduct(data) {
+      return data.keys().hasAll(['farmerId', 'farmerName', 'farmerVerified', 'name', 'category', 'pricePerKg', 'availableKg', 'description', 'district', 'seasonal', 'featured', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['farmerId', 'farmerName', 'farmerVerified', 'name', 'category', 'pricePerKg', 'availableKg', 'description', 'district', 'imageData', 'seasonal', 'featured', 'status', 'createdAt', 'updatedAt']) &&
+        data.farmerId is string && isValidId(data.farmerId) &&
+        data.farmerName is string && data.farmerName.size() >= 2 && data.farmerName.size() <= 80 &&
+        data.farmerVerified is bool &&
+        data.name is string && data.name.size() >= 2 && data.name.size() <= 80 &&
+        data.category in ['VEGETABLES', 'FRUITS', 'GRAINS', 'PULSES', 'SPICES', 'GREENS', 'OTHER'] &&
+        data.pricePerKg is number && data.pricePerKg > 0 && data.pricePerKg <= 100000 &&
+        data.availableKg is int && data.availableKg >= 0 && data.availableKg <= 1000000 &&
+        data.description is string && data.description.size() <= 500 &&
+        data.district is string && data.district.size() >= 2 && data.district.size() <= 60 &&
+        (!('imageData' in data) || (data.imageData is string && data.imageData.size() <= 120000)) &&
+        data.seasonal is bool &&
+        data.featured is bool &&
+        data.status in ['ACTIVE', 'INACTIVE', 'MODERATED'] &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidCartItem(data) {
+      return data.keys().hasAll(['productId', 'farmerId', 'farmerName', 'productName', 'pricePerKg', 'quantityKg', 'district', 'updatedAt']) &&
+        data.keys().hasOnly(['productId', 'farmerId', 'farmerName', 'productName', 'pricePerKg', 'quantityKg', 'district', 'updatedAt']) &&
+        data.productId is string && isValidId(data.productId) &&
+        data.farmerId is string && isValidId(data.farmerId) &&
+        data.farmerName is string && data.farmerName.size() >= 2 && data.farmerName.size() <= 80 &&
+        data.productName is string && data.productName.size() >= 2 && data.productName.size() <= 80 &&
+        data.pricePerKg is number && data.pricePerKg > 0 &&
+        data.quantityKg is int && data.quantityKg >= 1 && data.quantityKg <= 10000 &&
+        data.district is string && data.district.size() >= 2 && data.district.size() <= 60 &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidOrder(data) {
+      return data.keys().hasAll(['customerId', 'customerName', 'deliveryAddress', 'district', 'farmerIds', 'totalProductSubtotal', 'totalDeliveryAllocation', 'grandTotal', 'paymentStatus', 'orderStatus', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['customerId', 'customerName', 'deliveryAddress', 'district', 'farmerIds', 'totalProductSubtotal', 'totalDeliveryAllocation', 'grandTotal', 'paymentStatus', 'orderStatus', 'cancellationReason', 'createdAt', 'updatedAt']) &&
+        data.customerId is string && isValidId(data.customerId) &&
+        data.customerName is string && data.customerName.size() >= 2 && data.customerName.size() <= 80 &&
+        data.deliveryAddress is string && data.deliveryAddress.size() >= 5 && data.deliveryAddress.size() <= 300 &&
+        data.district is string && data.district.size() >= 2 && data.district.size() <= 60 &&
+        data.farmerIds is list && data.farmerIds.size() >= 1 && data.farmerIds.size() <= 20 && data.farmerIds[0] is string &&
+        data.totalProductSubtotal is number && data.totalProductSubtotal > 0 &&
+        data.totalDeliveryAllocation is number && data.totalDeliveryAllocation >= 0.5 &&
+        data.grandTotal is number && data.grandTotal > 0 &&
+        data.paymentStatus in ['AWAITING_GATEWAY_CONFIG', 'AWAITING_VERIFICATION', 'VERIFIED_PAID', 'FAILED', 'REFUND_REQUESTED', 'REFUNDED'] &&
+        data.orderStatus in ['PLACED', 'CONFIRMED', 'IN_PROGRESS', 'COMPLETED', 'CANCELLED'] &&
+        (!('cancellationReason' in data) || (data.cancellationReason is string && data.cancellationReason.size() <= 300)) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidFarmerOrderGroup(data) {
+      return data.keys().hasAll(['orderId', 'farmerId', 'farmerName', 'customerId', 'customerName', 'district', 'deliveryAddress', 'itemsSummary', 'totalKg', 'appliedRatePerKg', 'deliveryAllocation', 'productSubtotal', 'groupStatus', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['orderId', 'farmerId', 'farmerName', 'customerId', 'customerName', 'district', 'deliveryAddress', 'itemsSummary', 'totalKg', 'appliedRatePerKg', 'deliveryAllocation', 'productSubtotal', 'groupStatus', 'deliveryAssignmentId', 'createdAt', 'updatedAt']) &&
+        data.orderId is string && isValidId(data.orderId) &&
+        data.farmerId is string && isValidId(data.farmerId) &&
+        data.farmerName is string && data.farmerName.size() >= 2 && data.farmerName.size() <= 80 &&
+        data.customerId is string && isValidId(data.customerId) &&
+        data.customerName is string && data.customerName.size() >= 2 && data.customerName.size() <= 80 &&
+        data.district is string && data.district.size() >= 2 && data.district.size() <= 60 &&
+        data.deliveryAddress is string && data.deliveryAddress.size() >= 5 && data.deliveryAddress.size() <= 300 &&
+        data.itemsSummary is string && data.itemsSummary.size() >= 2 && data.itemsSummary.size() <= 1000 &&
+        data.totalKg is int && data.totalKg >= 1 && data.totalKg <= 100000 &&
+        data.appliedRatePerKg in [0.5, 1, 1.0, 1.5] &&
+        data.deliveryAllocation is number && data.deliveryAllocation >= 0.5 &&
+        data.productSubtotal is number && data.productSubtotal > 0 &&
+        data.groupStatus in ['PENDING', 'ACCEPTED', 'PREPARING', 'READY_FOR_PICKUP', 'PICKED_UP', 'COMPLETED', 'REJECTED', 'CANCELLED'] &&
+        (!('deliveryAssignmentId' in data) || (data.deliveryAssignmentId is string && data.deliveryAssignmentId.size() <= 128)) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidDeliveryAssignment(data) {
+      return data.keys().hasAll(['orderId', 'groupId', 'farmerId', 'farmerName', 'pickupDistrict', 'customerId', 'customerName', 'dropAddress', 'totalKg', 'deliveryAllocation', 'assignedPartnerId', 'assignedPartnerName', 'status', 'timeline', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['orderId', 'groupId', 'farmerId', 'farmerName', 'pickupDistrict', 'customerId', 'customerName', 'dropAddress', 'totalKg', 'deliveryAllocation', 'assignedPartnerId', 'assignedPartnerName', 'status', 'failureReason', 'timeline', 'createdAt', 'updatedAt']) &&
+        data.orderId is string && isValidId(data.orderId) &&
+        data.groupId is string && isValidId(data.groupId) &&
+        data.farmerId is string && isValidId(data.farmerId) &&
+        data.farmerName is string && data.farmerName.size() >= 2 && data.farmerName.size() <= 80 &&
+        data.pickupDistrict is string && data.pickupDistrict.size() >= 2 && data.pickupDistrict.size() <= 60 &&
+        data.customerId is string && isValidId(data.customerId) &&
+        data.customerName is string && data.customerName.size() >= 2 && data.customerName.size() <= 80 &&
+        data.dropAddress is string && data.dropAddress.size() >= 5 && data.dropAddress.size() <= 300 &&
+        data.totalKg is int && data.totalKg >= 1 &&
+        data.deliveryAllocation is number && data.deliveryAllocation >= 0.5 &&
+        data.assignedPartnerId is string && data.assignedPartnerId.size() <= 128 &&
+        data.assignedPartnerName is string && data.assignedPartnerName.size() <= 80 &&
+        data.status in ['WAITING_FOR_ASSIGNMENT', 'ASSIGNED', 'ACCEPTED', 'REACHED_FARMER', 'PICKED_UP', 'OUT_FOR_DELIVERY', 'DELIVERED', 'FAILED', 'CANCELLED'] &&
+        (!('failureReason' in data) || (data.failureReason is string && data.failureReason.size() <= 300)) &&
+        data.timeline is list && data.timeline.size() <= 20 && (data.timeline.size() == 0 || data.timeline[0] is string) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidPaymentRecord(data) {
+      return data.keys().hasAll(['orderId', 'customerId', 'amount', 'currency', 'gatewayProvider', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['orderId', 'customerId', 'amount', 'currency', 'gatewayProvider', 'gatewayOrderId', 'gatewayPaymentId', 'status', 'verificationNote', 'createdAt', 'updatedAt']) &&
+        data.orderId is string && isValidId(data.orderId) &&
+        data.customerId is string && isValidId(data.customerId) &&
+        data.amount is number && data.amount > 0 &&
+        data.currency == 'INR' &&
+        data.gatewayProvider is string && data.gatewayProvider.size() >= 2 && data.gatewayProvider.size() <= 40 &&
+        (!('gatewayOrderId' in data) || (data.gatewayOrderId is string && data.gatewayOrderId.size() <= 128)) &&
+        (!('gatewayPaymentId' in data) || (data.gatewayPaymentId is string && data.gatewayPaymentId.size() <= 128)) &&
+        data.status in ['AWAITING_GATEWAY_CONFIG', 'AWAITING_VERIFICATION', 'VERIFIED_PAID', 'FAILED', 'REFUND_REQUESTED', 'REFUNDED'] &&
+        (!('verificationNote' in data) || (data.verificationNote is string && data.verificationNote.size() <= 300)) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidRefundRecord(data) {
+      return data.keys().hasAll(['orderId', 'paymentId', 'customerId', 'amount', 'reason', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['orderId', 'paymentId', 'customerId', 'amount', 'reason', 'status', 'createdAt', 'updatedAt']) &&
+        data.orderId is string && isValidId(data.orderId) &&
+        data.paymentId is string && isValidId(data.paymentId) &&
+        data.customerId is string && isValidId(data.customerId) &&
+        data.amount is number && data.amount > 0 &&
+        data.reason is string && data.reason.size() >= 3 && data.reason.size() <= 300 &&
+        data.status in ['REQUESTED', 'APPROVED', 'PROCESSED', 'REJECTED'] &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidSettlementRecord(data) {
+      return data.keys().hasAll(['orderId', 'groupId', 'recipientId', 'recipientRole', 'amount', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['orderId', 'groupId', 'recipientId', 'recipientRole', 'amount', 'status', 'referenceNote', 'createdAt', 'updatedAt']) &&
+        data.orderId is string && isValidId(data.orderId) &&
+        data.groupId is string && isValidId(data.groupId) &&
+        data.recipientId is string && isValidId(data.recipientId) &&
+        data.recipientRole in ['FARMER', 'DELIVERY_PARTNER'] &&
+        data.amount is number && data.amount > 0 &&
+        data.status in ['PENDING', 'COMPLETED'] &&
+        (!('referenceNote' in data) || (data.referenceNote is string && data.referenceNote.size() <= 200)) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidLedgerEntry(data) {
+      return data.keys().hasAll(['orderId', 'groupId', 'entryType', 'payerId', 'beneficiaryId', 'amount', 'createdAt']) &&
+        data.keys().hasOnly(['orderId', 'groupId', 'entryType', 'payerId', 'beneficiaryId', 'amount', 'createdAt']) &&
+        data.orderId is string && isValidId(data.orderId) &&
+        data.groupId is string && isValidId(data.groupId) &&
+        data.entryType in ['PRODUCT_SUBTOTAL', 'DELIVERY_ALLOCATION', 'REFUND'] &&
+        data.payerId is string && isValidId(data.payerId) &&
+        data.beneficiaryId is string && data.beneficiaryId.size() >= 2 && data.beneficiaryId.size() <= 128 &&
+        data.amount is number && data.amount > 0 &&
+        isValidTimestamp(data.createdAt);
+    }
+
+    function isValidReview(data) {
+      return data.keys().hasAll(['productId', 'farmerId', 'customerId', 'customerName', 'rating', 'comment', 'status', 'createdAt']) &&
+        data.keys().hasOnly(['productId', 'farmerId', 'customerId', 'customerName', 'rating', 'comment', 'status', 'createdAt']) &&
+        data.productId is string && isValidId(data.productId) &&
+        data.farmerId is string && isValidId(data.farmerId) &&
+        data.customerId is string && isValidId(data.customerId) &&
+        data.customerName is string && data.customerName.size() >= 2 && data.customerName.size() <= 80 &&
+        data.rating is int && data.rating >= 1 && data.rating <= 5 &&
+        data.comment is string && data.comment.size() >= 2 && data.comment.size() <= 400 &&
+        data.status in ['PUBLISHED', 'HIDDEN'] &&
+        isValidTimestamp(data.createdAt);
+    }
+
+    function isValidGovernmentScheme(data) {
+      return data.keys().hasAll(['nameEn', 'nameTa', 'level', 'description', 'eligibility', 'benefits', 'requiredDocuments', 'applicationInstructions', 'officialWebsite', 'sourceDepartment', 'lastVerifiedDate', 'updatedAt']) &&
+        data.keys().hasOnly(['nameEn', 'nameTa', 'level', 'description', 'eligibility', 'benefits', 'requiredDocuments', 'applicationInstructions', 'officialWebsite', 'deadline', 'sourceDepartment', 'lastVerifiedDate', 'updatedAt']) &&
+        data.nameEn is string && data.nameEn.size() >= 3 && data.nameEn.size() <= 160 &&
+        data.nameTa is string && data.nameTa.size() >= 2 && data.nameTa.size() <= 200 &&
+        data.level in ['CENTRAL', 'TAMIL_NADU'] &&
+        data.description is string && data.description.size() >= 10 && data.description.size() <= 800 &&
+        data.eligibility is string && data.eligibility.size() >= 5 && data.eligibility.size() <= 600 &&
+        data.benefits is string && data.benefits.size() >= 5 && data.benefits.size() <= 600 &&
+        data.requiredDocuments is string && data.requiredDocuments.size() >= 5 && data.requiredDocuments.size() <= 500 &&
+        data.applicationInstructions is string && data.applicationInstructions.size() >= 5 && data.applicationInstructions.size() <= 600 &&
+        data.officialWebsite is string && data.officialWebsite.matches('^https://.*') && data.officialWebsite.size() <= 250 &&
+        (!('deadline' in data) || (data.deadline is string && data.deadline.size() <= 120)) &&
+        data.sourceDepartment is string && data.sourceDepartment.size() >= 3 && data.sourceDepartment.size() <= 160 &&
+        data.lastVerifiedDate is string && data.lastVerifiedDate.size() >= 4 && data.lastVerifiedDate.size() <= 40 &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidNotification(data) {
+      return data.keys().hasAll(['recipientId', 'category', 'title', 'body', 'read', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['recipientId', 'category', 'title', 'body', 'read', 'createdAt', 'updatedAt']) &&
+        data.recipientId is string && isValidId(data.recipientId) &&
+        data.category in ['ORDER', 'DELIVERY', 'PAYMENT', 'VERIFICATION', 'SETTLEMENT', 'ADMIN'] &&
+        data.title is string && data.title.size() >= 2 && data.title.size() <= 120 &&
+        data.body is string && data.body.size() >= 2 && data.body.size() <= 300 &&
+        data.read is bool &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidComplaint(data) {
+      return data.keys().hasAll(['reporterId', 'reporterRole', 'subject', 'details', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['reporterId', 'reporterRole', 'subject', 'details', 'orderId', 'status', 'resolutionNote', 'createdAt', 'updatedAt']) &&
+        data.reporterId is string && isValidId(data.reporterId) &&
+        data.reporterRole in ['FARMER', 'CUSTOMER', 'DELIVERY_PARTNER'] &&
+        data.subject is string && data.subject.size() >= 3 && data.subject.size() <= 120 &&
+        data.details is string && data.details.size() >= 5 && data.details.size() <= 800 &&
+        (!('orderId' in data) || (data.orderId is string && data.orderId.size() <= 128)) &&
+        data.status in ['OPEN', 'IN_REVIEW', 'RESOLVED'] &&
+        (!('resolutionNote' in data) || (data.resolutionNote is string && data.resolutionNote.size() <= 500)) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll(['actorId', 'actorEmail', 'action', 'targetCollection', 'targetId', 'summary', 'createdAt']) &&
+        data.keys().hasOnly(['actorId', 'actorEmail', 'action', 'targetCollection', 'targetId', 'summary', 'createdAt']) &&
+        data.actorId is string && isValidId(data.actorId) &&
+        data.actorEmail is string && data.actorEmail.size() >= 3 && data.actorEmail.size() <= 120 &&
+        data.action is string && data.action.size() >= 2 && data.action.size() <= 80 &&
+        data.targetCollection is string && data.targetCollection.size() >= 2 && data.targetCollection.size() <= 60 &&
+        data.targetId is string && data.targetId.size() >= 1 && data.targetId.size() <= 128 &&
+        data.summary is string && data.summary.size() >= 3 && data.summary.size() <= 400 &&
+        isValidTimestamp(data.createdAt);
+    }
+
+    // ==================== COLLECTION RULES ====================
+
+    // 1. USERS: Permanent Occupation Lock + PII Isolation
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
+      allow list: if isAdmin();
+
+      // Create ONCE per UID. Public registration strictly allows FARMER, CUSTOMER, DELIVERY_PARTNER.
+      // ADMIN can ONLY be provisioned for the pre-authorized verified admin email.
+      allow create: if isSignedIn() &&
+        isValidId(userId) &&
+        request.auth.uid == userId &&
+        incoming().userId == userId &&
+        isValidUserAccount(incoming()) &&
+        (!('bankVerificationStatus' in incoming()) || incoming().bankVerificationStatus == 'PENDING') &&
+        (
+          (incoming().role == 'CUSTOMER' && incoming().verificationStatus == 'VERIFIED') ||
+          (incoming().role in ['FARMER', 'DELIVERY_PARTNER'] && incoming().verificationStatus == 'PENDING') ||
+          (isBootstrappedAdmin() && incoming().role == 'ADMIN' && incoming().verificationStatus == 'VERIFIED')
+        );
+
+      // PERMANENT OCCUPATION LOCK: incoming().role MUST ALWAYS equal existing().role!
+      allow update: if isSignedIn() &&
+        isValidId(userId) &&
+        isValidUserAccountUpdate(incoming()) &&
+        incoming().userId == existing().userId &&
+        incoming().email == existing().email &&
+        incoming().role == existing().role &&
+        incoming().createdAt == existing().createdAt &&
+        (
+          (
+            request.auth.uid == userId &&
+            incoming().verificationStatus == existing().verificationStatus &&
+            (
+              !('bankVerificationStatus' in incoming()) ||
+              incoming().bankVerificationStatus == 'PENDING' ||
+              ('bankVerificationStatus' in existing() && incoming().bankVerificationStatus == existing().bankVerificationStatus)
+            ) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'fullName', 'phone', 'district', 'photoData',
+              'landPhotoData', 'licensePhotoData', 'vehiclePhotoData',
+              'bankAccountHolderName', 'bankAccountNumber', 'bankIfscCode', 'bankName', 'bankVerificationStatus',
+              'updatedAt'
+            ])
+          ) ||
+          (
+            isAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['verificationStatus', 'bankVerificationStatus', 'updatedAt'])
+          )
+        );
+
+      // Self-service "Delete My Account": only the account owner may permanently erase their own account doc.
+      allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+
+      // Owner-isolated PII, payout details, customer addresses, delivery partner details
+      match /private/{docId} {
+        allow get: if isSignedIn() && isValidId(docId) && (request.auth.uid == userId || isAdmin());
+        allow list: if isSignedIn() && (request.auth.uid == userId || isAdmin());
+        allow create, update: if isSignedIn() && isValidId(docId) && request.auth.uid == userId && isValidPrivateDoc(incoming());
+        allow delete: if isSignedIn() && isValidId(docId) && request.auth.uid == userId;
+      }
+
+      // Customer shopping cart (strictly whole-kilogram quantities >= 1)
+      match /cartItems/{productId} {
+        allow get: if isSignedIn() && isValidId(productId) && request.auth.uid == userId && isCustomer();
+        allow list: if isSignedIn() && request.auth.uid == userId && isCustomer();
+        allow create, update: if isSignedIn() && isValidId(productId) && request.auth.uid == userId && isCustomer() && isValidCartItem(incoming());
+        allow delete: if isSignedIn() && isValidId(productId) && request.auth.uid == userId && isCustomer();
+      }
+    }
+
+    // 2. FARMER PROFILES (Public-safe storefront)
+    match /farmerProfiles/{farmerId} {
+      allow get: if isSignedIn() && isValidId(farmerId) && (resource.data.status == 'ACTIVE' || resource.data.farmerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.status == 'ACTIVE' || resource.data.farmerId == request.auth.uid || isAdmin());
+
+      allow create: if isSignedIn() &&
+        isValidId(farmerId) &&
+        request.auth.uid == farmerId &&
+        isFarmer() &&
+        incoming().farmerId == farmerId &&
+        incoming().verified == false &&
+        incoming().status == 'ACTIVE' &&
+        isValidFarmerProfile(incoming());
+
+      allow update: if isSignedIn() &&
+        isValidId(farmerId) &&
+        isValidFarmerProfile(incoming()) &&
+        incoming().farmerId == existing().farmerId &&
+        incoming().createdAt == existing().createdAt &&
+        (
+          (
+            request.auth.uid == farmerId &&
+            isFarmer() &&
+            incoming().verified == existing().verified &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['farmerName', 'farmName', 'district', 'latitude', 'longitude', 'soilType', 'waterAvailability', 'bio', 'photoData', 'status', 'updatedAt'])
+          ) ||
+          (
+            isAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['verified', 'status', 'updatedAt'])
+          )
+        );
+
+      // Farmer may delete their own farm profile via Delete My Data
+      allow delete: if isSignedIn() && isValidId(farmerId) && request.auth.uid == farmerId && isFarmer();
+    }
+
+    // 3. PRODUCTS
+    match /products/{productId} {
+      allow get: if isSignedIn() && isValidId(productId) && (resource.data.status == 'ACTIVE' || resource.data.farmerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.status == 'ACTIVE' || resource.data.farmerId == request.auth.uid || isAdmin());
+
+      allow create: if isSignedIn() &&
+        isValidId(productId) &&
+        isFarmer() &&
+        incoming().farmerId == request.auth.uid &&
+        incoming().farmerVerified == isVerifiedFarmer() &&
+        incoming().featured == false &&
+        incoming().status in ['ACTIVE', 'INACTIVE'] &&
+        isValidProduct(incoming());
+
+      allow update: if isSignedIn() &&
+        isValidId(productId) &&
+        isValidProduct(incoming()) &&
+        incoming().farmerId == existing().farmerId &&
+        incoming().createdAt == existing().createdAt &&
+        (
+          (
+            isFarmer() &&
+            existing().farmerId == request.auth.uid &&
+            incoming().farmerVerified == isVerifiedFarmer() &&
+            incoming().featured == existing().featured &&
+            incoming().status in ['ACTIVE', 'INACTIVE'] &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'category', 'pricePerKg', 'availableKg', 'description', 'district', 'imageData', 'seasonal', 'status', 'farmerName', 'farmerVerified', 'updatedAt'])
+          ) ||
+          (
+            isCustomer() &&
+            existing().status == 'ACTIVE' &&
+            incoming().availableKg < existing().availableKg &&
+            incoming().availableKg >= 0 &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['availableKg', 'updatedAt'])
+          ) ||
+          (
+            isAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'featured', 'farmerVerified', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isSignedIn() && isValidId(productId) && ((isFarmer() && existing().farmerId == request.auth.uid) || isAdmin());
+    }
+
+    // 4. ORDERS
+    match /orders/{orderId} {
+      allow get: if isSignedIn() && isValidId(orderId) && (resource.data.customerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.customerId == request.auth.uid || isAdmin());
+
+      allow create: if isSignedIn() &&
+        isValidId(orderId) &&
+        isCustomer() &&
+        incoming().customerId == request.auth.uid &&
+        incoming().paymentStatus in ['AWAITING_GATEWAY_CONFIG', 'AWAITING_VERIFICATION'] &&
+        incoming().orderStatus == 'PLACED' &&
+        isValidOrder(incoming());
+
+      allow update: if isSignedIn() &&
+        isValidId(orderId) &&
+        isValidOrder(incoming()) &&
+        incoming().customerId == existing().customerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().totalProductSubtotal == existing().totalProductSubtotal &&
+        incoming().totalDeliveryAllocation == existing().totalDeliveryAllocation &&
+        incoming().grandTotal == existing().grandTotal &&
+        (
+          (
+            isCustomer() &&
+            existing().customerId == request.auth.uid &&
+            existing().orderStatus in ['PLACED', 'CONFIRMED'] &&
+            incoming().orderStatus == 'CANCELLED' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['orderStatus', 'cancellationReason', 'updatedAt'])
+          ) ||
+          (
+            isAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['orderStatus', 'paymentStatus', 'cancellationReason', 'updatedAt'])
+          )
+        );
+
+      allow delete: if false;
+    }
+
+    // 5. FARMER ORDER GROUPS (Independent Per-Farmer Pricing Slices)
+    match /farmerOrderGroups/{groupId} {
+      allow get: if isSignedIn() && isValidId(groupId) && (resource.data.farmerId == request.auth.uid || resource.data.customerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.farmerId == request.auth.uid || resource.data.customerId == request.auth.uid || isAdmin());
+
+      allow create: if isSignedIn() &&
+        isValidId(groupId) &&
+        isCustomer() &&
+        incoming().customerId == request.auth.uid &&
+        incoming().groupStatus == 'PENDING' &&
+        isValidFarmerOrderGroup(incoming());
+
+      allow update: if isSignedIn() &&
+        isValidId(groupId) &&
+        isValidFarmerOrderGroup(incoming()) &&
+        incoming().orderId == existing().orderId &&
+        incoming().farmerId == existing().farmerId &&
+        incoming().customerId == existing().customerId &&
+        incoming().productSubtotal == existing().productSubtotal &&
+        incoming().deliveryAllocation == existing().deliveryAllocation &&
+        incoming().appliedRatePerKg == existing().appliedRatePerKg &&
+        incoming().totalKg == existing().totalKg &&
+        incoming().createdAt == existing().createdAt &&
+        (
+          (
+            isFarmer() &&
+            existing().farmerId == request.auth.uid &&
+            existing().groupStatus in ['PENDING', 'ACCEPTED', 'PREPARING'] &&
+            incoming().groupStatus in ['ACCEPTED', 'REJECTED', 'PREPARING', 'READY_FOR_PICKUP'] &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['groupStatus', 'deliveryAssignmentId', 'updatedAt'])
+          ) ||
+          (
+            isCustomer() &&
+            existing().customerId == request.auth.uid &&
+            existing().groupStatus == 'PENDING' &&
+            incoming().groupStatus == 'CANCELLED' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['groupStatus', 'updatedAt'])
+          ) ||
+          (
+            isDeliveryPartner() &&
+            'deliveryAssignmentId' in existing() &&
+            existing().deliveryAssignmentId is string &&
+            isValidId(existing().deliveryAssignmentId) &&
+            get(/databases/$(database)/documents/deliveryAssignments/$(existing().deliveryAssignmentId)).data.assignedPartnerId == request.auth.uid &&
+            existing().groupStatus in ['READY_FOR_PICKUP', 'PICKED_UP'] &&
+            incoming().groupStatus in ['PICKED_UP', 'COMPLETED'] &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['groupStatus', 'updatedAt'])
+          ) ||
+          (
+            isAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['groupStatus', 'deliveryAssignmentId', 'updatedAt'])
+          )
+        );
+
+      allow delete: if false;
+    }
+
+    // 6. DELIVERY ASSIGNMENTS (Atomic Single-Partner Claim + 7-Stage Pipeline)
+    match /deliveryAssignments/{assignmentId} {
+      allow get: if isSignedIn() && isValidId(assignmentId) && (
+        (isDeliveryPartner() && (resource.data.status == 'WAITING_FOR_ASSIGNMENT' || resource.data.assignedPartnerId == request.auth.uid)) ||
+        resource.data.farmerId == request.auth.uid ||
+        resource.data.customerId == request.auth.uid ||
+        isAdmin()
+      );
+      allow list: if isSignedIn() && (
+        (isDeliveryPartner() && (resource.data.status == 'WAITING_FOR_ASSIGNMENT' || resource.data.assignedPartnerId == request.auth.uid)) ||
+        resource.data.farmerId == request.auth.uid ||
+        resource.data.customerId == request.auth.uid ||
+        isAdmin()
+      );
+
+      allow create: if isSignedIn() &&
+        isValidId(assignmentId) &&
+        ((isFarmer() && incoming().farmerId == request.auth.uid) || isAdmin()) &&
+        incoming().assignedPartnerId == '' &&
+        incoming().status == 'WAITING_FOR_ASSIGNMENT' &&
+        isValidDeliveryAssignment(incoming());
+
+      allow update: if isSignedIn() &&
+        isValidId(assignmentId) &&
+        isValidDeliveryAssignment(incoming()) &&
+        incoming().orderId == existing().orderId &&
+        incoming().groupId == existing().groupId &&
+        incoming().farmerId == existing().farmerId &&
+        incoming().customerId == existing().customerId &&
+        incoming().deliveryAllocation == existing().deliveryAllocation &&
+        incoming().createdAt == existing().createdAt &&
+        (
+          // Atomic Claim: Only when unassigned and WAITING_FOR_ASSIGNMENT
+          (
+            isDeliveryPartner() &&
+            existing().status == 'WAITING_FOR_ASSIGNMENT' &&
+            existing().assignedPartnerId == '' &&
+            incoming().assignedPartnerId == request.auth.uid &&
+            incoming().status in ['ASSIGNED', 'ACCEPTED'] &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['assignedPartnerId', 'assignedPartnerName', 'status', 'timeline', 'updatedAt'])
+          ) ||
+          // Assigned Partner Workflow Progression (Terminal states locked)
+          (
+            isDeliveryPartner() &&
+            existing().assignedPartnerId == request.auth.uid &&
+            !(existing().status in ['DELIVERED', 'FAILED', 'CANCELLED']) &&
+            incoming().assignedPartnerId == existing().assignedPartnerId &&
+            incoming().status in ['ACCEPTED', 'REACHED_FARMER', 'PICKED_UP', 'OUT_FOR_DELIVERY', 'DELIVERED', 'FAILED', 'CANCELLED'] &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'failureReason', 'timeline', 'updatedAt'])
+          ) ||
+          (
+            isAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['assignedPartnerId', 'assignedPartnerName', 'status', 'failureReason', 'timeline', 'updatedAt'])
+          )
+        );
+
+      allow delete: if false;
+    }
+
+    // 7. PAYMENTS (Client can NEVER self-mark VERIFIED_PAID)
+    match /payments/{paymentId} {
+      allow get: if isSignedIn() && isValidId(paymentId) && (resource.data.customerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.customerId == request.auth.uid || isAdmin());
+
+      allow create: if isSignedIn() &&
+        isValidId(paymentId) &&
+        isCustomer() &&
+        incoming().customerId == request.auth.uid &&
+        incoming().status in ['AWAITING_GATEWAY_CONFIG', 'AWAITING_VERIFICATION', 'FAILED'] &&
+        isValidPaymentRecord(incoming());
+
+      allow update: if isSignedIn() &&
+        isValidId(paymentId) &&
+        isAdmin() &&
+        isValidPaymentRecord(incoming()) &&
+        incoming().orderId == existing().orderId &&
+        incoming().customerId == existing().customerId &&
+        incoming().amount == existing().amount &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'gatewayOrderId', 'gatewayPaymentId', 'verificationNote', 'updatedAt']);
+
+      allow delete: if false;
+    }
+
+    // 8. REFUNDS
+    match /refunds/{refundId} {
+      allow get: if isSignedIn() && isValidId(refundId) && (resource.data.customerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.customerId == request.auth.uid || isAdmin());
+
+      allow create: if isSignedIn() &&
+        isValidId(refundId) &&
+        isCustomer() &&
+        incoming().customerId == request.auth.uid &&
+        incoming().status == 'REQUESTED' &&
+        isValidRefundRecord(incoming());
+
+      allow update: if isSignedIn() &&
+        isValidId(refundId) &&
+        isAdmin() &&
+        isValidRefundRecord(incoming()) &&
+        incoming().orderId == existing().orderId &&
+        incoming().customerId == existing().customerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+
+      allow delete: if false;
+    }
+
+    // 9. SETTLEMENTS (100% Farmer Subtotal & Separate Delivery Allocation)
+    match /settlements/{settlementId} {
+      allow get: if isSignedIn() && isValidId(settlementId) && (resource.data.recipientId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.recipientId == request.auth.uid || isAdmin());
+
+      allow create: if isSignedIn() &&
+        isValidId(settlementId) &&
+        isValidSettlementRecord(incoming()) &&
+        (
+          (isAdmin() && incoming().status in ['PENDING', 'COMPLETED']) ||
+          (incoming().status == 'PENDING' && isCustomer() && incoming().recipientRole == 'FARMER') ||
+          (incoming().status == 'PENDING' && isDeliveryPartner() && incoming().recipientRole == 'DELIVERY_PARTNER' && incoming().recipientId == request.auth.uid)
+        );
+
+      allow update: if isSignedIn() &&
+        isValidId(settlementId) &&
+        isAdmin() &&
+        isValidSettlementRecord(incoming()) &&
+        incoming().recipientId == existing().recipientId &&
+        incoming().amount == existing().amount &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'referenceNote', 'updatedAt']);
+
+      allow delete: if false;
+    }
+
+    // 10. IMMUTABLE FINANCIAL LEDGER
+    match /ledgerEntries/{entryId} {
+      allow get: if isSignedIn() && isValidId(entryId) && (resource.data.beneficiaryId == request.auth.uid || resource.data.payerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.beneficiaryId == request.auth.uid || resource.data.payerId == request.auth.uid || isAdmin());
+
+      allow create: if isSignedIn() &&
+        isValidId(entryId) &&
+        (isCustomer() || isDeliveryPartner() || isAdmin()) &&
+        isValidLedgerEntry(incoming());
+
+      allow update, delete: if false;
+    }
+
+    // 11. REVIEWS
+    match /reviews/{reviewId} {
+      allow get: if isSignedIn() && isValidId(reviewId) && (resource.data.status == 'PUBLISHED' || resource.data.customerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.status == 'PUBLISHED' || resource.data.customerId == request.auth.uid || isAdmin());
+
+      allow create: if isSignedIn() &&
+        isValidId(reviewId) &&
+        isCustomer() &&
+        incoming().customerId == request.auth.uid &&
+        incoming().status == 'PUBLISHED' &&
+        isValidReview(incoming());
+
+      allow update: if isSignedIn() && isValidId(reviewId) && isAdmin() && isValidReview(incoming());
+      allow delete: if isSignedIn() && isValidId(reviewId) && (existing().customerId == request.auth.uid || isAdmin());
+    }
+
+    // 12. GOVERNMENT SCHEMES (Strictly Verified Farmers + Admins ONLY)
+    match /governmentSchemes/{schemeId} {
+      allow get: if isSignedIn() && isValidId(schemeId) && (isVerifiedFarmer() || isAdmin());
+      allow list: if isSignedIn() && (isVerifiedFarmer() || isAdmin());
+      allow create, update: if isAdmin() && isValidId(schemeId) && isValidGovernmentScheme(incoming());
+      allow delete: if isAdmin() && isValidId(schemeId);
+    }
+
+    // 13. NOTIFICATIONS
+    match /notifications/{notificationId} {
+      allow get: if isSignedIn() && isValidId(notificationId) && (resource.data.recipientId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.recipientId == request.auth.uid || isAdmin());
+
+      allow create: if isSignedIn() && isValidId(notificationId) && isValidNotification(incoming());
+      allow update: if isSignedIn() &&
+        isValidId(notificationId) &&
+        existing().recipientId == request.auth.uid &&
+        isValidNotification(incoming()) &&
+        incoming().recipientId == existing().recipientId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['read', 'updatedAt']);
+
+      allow delete: if isSignedIn() && isValidId(notificationId) && (existing().recipientId == request.auth.uid || isAdmin());
+    }
+
+    // 14. COMPLAINTS
+    match /complaints/{complaintId} {
+      allow get: if isSignedIn() && isValidId(complaintId) && (resource.data.reporterId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.reporterId == request.auth.uid || isAdmin());
+
+      allow create: if isSignedIn() &&
+        isValidId(complaintId) &&
+        incoming().reporterId == request.auth.uid &&
+        incoming().status == 'OPEN' &&
+        isValidComplaint(incoming());
+
+      allow update: if isSignedIn() &&
+        isValidId(complaintId) &&
+        isAdmin() &&
+        isValidComplaint(incoming()) &&
+        incoming().reporterId == existing().reporterId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'resolutionNote', 'updatedAt']);
+
+      allow delete: if false;
+    }
+
+    // 15. IMMUTABLE AUDIT LOGS (Admin Only)
+    match /auditLogs/{logId} {
+      allow get: if isAdmin() && isValidId(logId);
+      allow list: if isAdmin();
+      allow create: if isAdmin() && isValidId(logId) && incoming().actorId == request.auth.uid && isValidAuditLog(incoming());
+      allow update, delete: if false;
+    }
+  }
+}

@@ -1,0 +1,387 @@
+{
+  "entities": {
+    "UserAccount": {
+      "title": "UserAccount",
+      "description": "Immutable role-locked VAYALX user account keyed by Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID" },
+        "email": { "type": "string", "description": "Verified account email" },
+        "fullName": { "type": "string", "description": "User display name" },
+        "phone": { "type": "string", "description": "Contact phone number" },
+        "role": { "type": "string", "enum": ["FARMER", "CUSTOMER", "DELIVERY_PARTNER", "ADMIN"], "description": "Permanently locked occupation role" },
+        "district": { "type": "string", "description": "Primary Tamil Nadu district" },
+        "verificationStatus": { "type": "string", "enum": ["PENDING", "VERIFIED", "REJECTED"] },
+        "photoData": { "type": "string", "description": "Optional compressed base64 profile thumbnail" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Submitted via FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Submitted via FieldValue.serverTimestamp()" }
+      },
+      "required": ["userId", "email", "fullName", "phone", "role", "district", "verificationStatus", "createdAt", "updatedAt"]
+    },
+    "FarmerProfile": {
+      "title": "FarmerProfile",
+      "description": "Public-safe storefront and agronomic metadata for a Tamil Nadu farmer.",
+      "type": "object",
+      "properties": {
+        "farmerId": { "type": "string" },
+        "farmerName": { "type": "string" },
+        "farmName": { "type": "string" },
+        "district": { "type": "string" },
+        "latitude": { "type": "number" },
+        "longitude": { "type": "number" },
+        "soilType": { "type": "string" },
+        "waterAvailability": { "type": "string" },
+        "bio": { "type": "string" },
+        "verified": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["ACTIVE", "SUSPENDED"] },
+        "photoData": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["farmerId", "farmerName", "farmName", "district", "latitude", "longitude", "soilType", "waterAvailability", "verified", "status", "createdAt", "updatedAt"]
+    },
+    "PrivateUserData": {
+      "title": "PrivateUserData",
+      "description": "Owner-isolated sensitive details (payout UPI/bank, customer addresses, delivery vehicle info).",
+      "type": "object",
+      "properties": {
+        "kind": { "type": "string", "enum": ["PAYOUT", "ADDRESSES", "DELIVERY_DETAILS"] },
+        "primaryValue": { "type": "string" },
+        "secondaryValue": { "type": "string" },
+        "notes": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["kind", "primaryValue", "updatedAt"]
+    },
+    "Product": {
+      "title": "Product",
+      "description": "Farm produce listing priced per kilogram with integer kg inventory.",
+      "type": "object",
+      "properties": {
+        "farmerId": { "type": "string" },
+        "farmerName": { "type": "string" },
+        "farmerVerified": { "type": "boolean" },
+        "name": { "type": "string" },
+        "category": { "type": "string", "enum": ["VEGETABLES", "FRUITS", "GRAINS", "PULSES", "SPICES", "GREENS", "OTHER"] },
+        "pricePerKg": { "type": "number" },
+        "availableKg": { "type": "integer" },
+        "description": { "type": "string" },
+        "district": { "type": "string" },
+        "imageData": { "type": "string" },
+        "seasonal": { "type": "boolean" },
+        "featured": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["ACTIVE", "INACTIVE", "MODERATED"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["farmerId", "farmerName", "farmerVerified", "name", "category", "pricePerKg", "availableKg", "description", "district", "seasonal", "featured", "status", "createdAt", "updatedAt"]
+    },
+    "CartItem": {
+      "title": "CartItem",
+      "description": "Whole-kilogram customer cart entry scoped to customer UID.",
+      "type": "object",
+      "properties": {
+        "productId": { "type": "string" },
+        "farmerId": { "type": "string" },
+        "farmerName": { "type": "string" },
+        "productName": { "type": "string" },
+        "pricePerKg": { "type": "number" },
+        "quantityKg": { "type": "integer" },
+        "district": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["productId", "farmerId", "farmerName", "productName", "pricePerKg", "quantityKg", "district", "updatedAt"]
+    },
+    "Order": {
+      "title": "Order",
+      "description": "Customer checkout order with immutable delivery pricing snapshot.",
+      "type": "object",
+      "properties": {
+        "customerId": { "type": "string" },
+        "customerName": { "type": "string" },
+        "deliveryAddress": { "type": "string" },
+        "district": { "type": "string" },
+        "farmerIds": { "type": "array" },
+        "totalProductSubtotal": { "type": "number" },
+        "totalDeliveryAllocation": { "type": "number" },
+        "grandTotal": { "type": "number" },
+        "paymentStatus": { "type": "string", "enum": ["AWAITING_GATEWAY_CONFIG", "AWAITING_VERIFICATION", "VERIFIED_PAID", "FAILED", "REFUND_REQUESTED", "REFUNDED"] },
+        "orderStatus": { "type": "string", "enum": ["PLACED", "CONFIRMED", "IN_PROGRESS", "COMPLETED", "CANCELLED"] },
+        "cancellationReason": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["customerId", "customerName", "deliveryAddress", "district", "farmerIds", "totalProductSubtotal", "totalDeliveryAllocation", "grandTotal", "paymentStatus", "orderStatus", "createdAt", "updatedAt"]
+    },
+    "FarmerOrderGroup": {
+      "title": "FarmerOrderGroup",
+      "description": "Independent per-farmer slice of a multi-farmer order with isolated delivery allocation.",
+      "type": "object",
+      "properties": {
+        "orderId": { "type": "string" },
+        "farmerId": { "type": "string" },
+        "farmerName": { "type": "string" },
+        "customerId": { "type": "string" },
+        "customerName": { "type": "string" },
+        "district": { "type": "string" },
+        "deliveryAddress": { "type": "string" },
+        "itemsSummary": { "type": "string" },
+        "totalKg": { "type": "integer" },
+        "appliedRatePerKg": { "type": "number" },
+        "deliveryAllocation": { "type": "number" },
+        "productSubtotal": { "type": "number" },
+        "groupStatus": { "type": "string", "enum": ["PENDING", "ACCEPTED", "PREPARING", "READY_FOR_PICKUP", "PICKED_UP", "COMPLETED", "REJECTED", "CANCELLED"] },
+        "deliveryAssignmentId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["orderId", "farmerId", "farmerName", "customerId", "customerName", "district", "deliveryAddress", "itemsSummary", "totalKg", "appliedRatePerKg", "deliveryAllocation", "productSubtotal", "groupStatus", "createdAt", "updatedAt"]
+    },
+    "DeliveryAssignment": {
+      "title": "DeliveryAssignment",
+      "description": "Atomically claimed delivery assignment progressing through 7 fulfillment stages.",
+      "type": "object",
+      "properties": {
+        "orderId": { "type": "string" },
+        "groupId": { "type": "string" },
+        "farmerId": { "type": "string" },
+        "farmerName": { "type": "string" },
+        "pickupDistrict": { "type": "string" },
+        "customerId": { "type": "string" },
+        "customerName": { "type": "string" },
+        "dropAddress": { "type": "string" },
+        "totalKg": { "type": "integer" },
+        "deliveryAllocation": { "type": "number" },
+        "assignedPartnerId": { "type": "string" },
+        "assignedPartnerName": { "type": "string" },
+        "status": { "type": "string", "enum": ["WAITING_FOR_ASSIGNMENT", "ASSIGNED", "ACCEPTED", "REACHED_FARMER", "PICKED_UP", "OUT_FOR_DELIVERY", "DELIVERED", "FAILED", "CANCELLED"] },
+        "failureReason": { "type": "string" },
+        "timeline": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["orderId", "groupId", "farmerId", "farmerName", "pickupDistrict", "customerId", "customerName", "dropAddress", "totalKg", "deliveryAllocation", "assignedPartnerId", "assignedPartnerName", "status", "timeline", "createdAt", "updatedAt"]
+    },
+    "PaymentRecord": {
+      "title": "PaymentRecord",
+      "description": "Razorpay transaction record with server verification guard.",
+      "type": "object",
+      "properties": {
+        "orderId": { "type": "string" },
+        "customerId": { "type": "string" },
+        "amount": { "type": "number" },
+        "currency": { "type": "string" },
+        "gatewayProvider": { "type": "string" },
+        "gatewayOrderId": { "type": "string" },
+        "gatewayPaymentId": { "type": "string" },
+        "status": { "type": "string", "enum": ["AWAITING_GATEWAY_CONFIG", "AWAITING_VERIFICATION", "VERIFIED_PAID", "FAILED", "REFUND_REQUESTED", "REFUNDED"] },
+        "verificationNote": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["orderId", "customerId", "amount", "currency", "gatewayProvider", "status", "createdAt", "updatedAt"]
+    },
+    "RefundRecord": {
+      "title": "RefundRecord",
+      "description": "Customer refund request and administrative settlement record.",
+      "type": "object",
+      "properties": {
+        "orderId": { "type": "string" },
+        "paymentId": { "type": "string" },
+        "customerId": { "type": "string" },
+        "amount": { "type": "number" },
+        "reason": { "type": "string" },
+        "status": { "type": "string", "enum": ["REQUESTED", "APPROVED", "PROCESSED", "REJECTED"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["orderId", "paymentId", "customerId", "amount", "reason", "status", "createdAt", "updatedAt"]
+    },
+    "SettlementRecord": {
+      "title": "SettlementRecord",
+      "description": "Payout tracking separating 100% farmer product subtotal and delivery allocation.",
+      "type": "object",
+      "properties": {
+        "orderId": { "type": "string" },
+        "groupId": { "type": "string" },
+        "recipientId": { "type": "string" },
+        "recipientRole": { "type": "string", "enum": ["FARMER", "DELIVERY_PARTNER"] },
+        "amount": { "type": "number" },
+        "status": { "type": "string", "enum": ["PENDING", "COMPLETED"] },
+        "referenceNote": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["orderId", "groupId", "recipientId", "recipientRole", "amount", "status", "createdAt", "updatedAt"]
+    },
+    "LedgerEntry": {
+      "title": "LedgerEntry",
+      "description": "Immutable financial ledger separating product subtotal from delivery allocation.",
+      "type": "object",
+      "properties": {
+        "orderId": { "type": "string" },
+        "groupId": { "type": "string" },
+        "entryType": { "type": "string", "enum": ["PRODUCT_SUBTOTAL", "DELIVERY_ALLOCATION", "REFUND"] },
+        "payerId": { "type": "string" },
+        "beneficiaryId": { "type": "string" },
+        "amount": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["orderId", "groupId", "entryType", "payerId", "beneficiaryId", "amount", "createdAt"]
+    },
+    "Review": {
+      "title": "Review",
+      "description": "Customer product review.",
+      "type": "object",
+      "properties": {
+        "productId": { "type": "string" },
+        "farmerId": { "type": "string" },
+        "customerId": { "type": "string" },
+        "customerName": { "type": "string" },
+        "rating": { "type": "integer" },
+        "comment": { "type": "string" },
+        "status": { "type": "string", "enum": ["PUBLISHED", "HIDDEN"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["productId", "farmerId", "customerId", "customerName", "rating", "comment", "status", "createdAt"]
+    },
+    "GovernmentScheme": {
+      "title": "GovernmentScheme",
+      "description": "Official Central/Tamil Nadu agricultural scheme restricted to verified farmers and admins.",
+      "type": "object",
+      "properties": {
+        "nameEn": { "type": "string" },
+        "nameTa": { "type": "string" },
+        "level": { "type": "string", "enum": ["CENTRAL", "TAMIL_NADU"] },
+        "description": { "type": "string" },
+        "eligibility": { "type": "string" },
+        "benefits": { "type": "string" },
+        "requiredDocuments": { "type": "string" },
+        "applicationInstructions": { "type": "string" },
+        "officialWebsite": { "type": "string" },
+        "deadline": { "type": "string" },
+        "sourceDepartment": { "type": "string" },
+        "lastVerifiedDate": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["nameEn", "nameTa", "level", "description", "eligibility", "benefits", "requiredDocuments", "applicationInstructions", "officialWebsite", "sourceDepartment", "lastVerifiedDate", "updatedAt"]
+    },
+    "NotificationItem": {
+      "title": "NotificationItem",
+      "description": "Privacy-safe role notification.",
+      "type": "object",
+      "properties": {
+        "recipientId": { "type": "string" },
+        "category": { "type": "string", "enum": ["ORDER", "DELIVERY", "PAYMENT", "VERIFICATION", "SETTLEMENT", "ADMIN"] },
+        "title": { "type": "string" },
+        "body": { "type": "string" },
+        "read": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["recipientId", "category", "title", "body", "read", "createdAt", "updatedAt"]
+    },
+    "Complaint": {
+      "title": "Complaint",
+      "description": "User complaint tracked and resolved by administrators.",
+      "type": "object",
+      "properties": {
+        "reporterId": { "type": "string" },
+        "reporterRole": { "type": "string" },
+        "subject": { "type": "string" },
+        "details": { "type": "string" },
+        "orderId": { "type": "string" },
+        "status": { "type": "string", "enum": ["OPEN", "IN_REVIEW", "RESOLVED"] },
+        "resolutionNote": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["reporterId", "reporterRole", "subject", "details", "status", "createdAt", "updatedAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable administrative audit log entry.",
+      "type": "object",
+      "properties": {
+        "actorId": { "type": "string" },
+        "actorEmail": { "type": "string" },
+        "action": { "type": "string" },
+        "targetCollection": { "type": "string" },
+        "targetId": { "type": "string" },
+        "summary": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["actorId", "actorEmail", "action", "targetCollection", "targetId", "summary", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserAccount" },
+      "description": "Immutable occupation-locked accounts keyed by Auth UID."
+    },
+    "/users/{userId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/PrivateUserData" },
+      "description": "Owner-only PII, payout details, customer addresses, and delivery credentials."
+    },
+    "/users/{userId}/cartItems/{productId}": {
+      "schema": { "$ref": "#/entities/CartItem" },
+      "description": "Customer whole-kilogram shopping cart items."
+    },
+    "/farmerProfiles/{farmerId}": {
+      "schema": { "$ref": "#/entities/FarmerProfile" },
+      "description": "Public-safe Tamil Nadu farmer profiles for marketplace discovery."
+    },
+    "/products/{productId}": {
+      "schema": { "$ref": "#/entities/Product" },
+      "description": "Produce catalog with integer kilogram inventory."
+    },
+    "/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/Order" },
+      "description": "Customer checkout orders with frozen pricing snapshots."
+    },
+    "/farmerOrderGroups/{groupId}": {
+      "schema": { "$ref": "#/entities/FarmerOrderGroup" },
+      "description": "Independent per-farmer order groups and delivery allocations."
+    },
+    "/deliveryAssignments/{assignmentId}": {
+      "schema": { "$ref": "#/entities/DeliveryAssignment" },
+      "description": "Atomically claimed delivery partner assignments across 7 fulfillment stages."
+    },
+    "/payments/{paymentId}": {
+      "schema": { "$ref": "#/entities/PaymentRecord" },
+      "description": "Payment verification records."
+    },
+    "/refunds/{refundId}": {
+      "schema": { "$ref": "#/entities/RefundRecord" },
+      "description": "Refund requests and processing states."
+    },
+    "/settlements/{settlementId}": {
+      "schema": { "$ref": "#/entities/SettlementRecord" },
+      "description": "Farmer and delivery partner payout settlements."
+    },
+    "/ledgerEntries/{entryId}": {
+      "schema": { "$ref": "#/entities/LedgerEntry" },
+      "description": "Immutable financial ledger separating 100% farmer product subtotals and delivery allocations."
+    },
+    "/reviews/{reviewId}": {
+      "schema": { "$ref": "#/entities/Review" },
+      "description": "Product reviews by customers."
+    },
+    "/governmentSchemes/{schemeId}": {
+      "schema": { "$ref": "#/entities/GovernmentScheme" },
+      "description": "Official Central and Tamil Nadu agricultural schemes restricted to verified farmers and admins."
+    },
+    "/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/NotificationItem" },
+      "description": "Role-specific privacy-safe notifications."
+    },
+    "/complaints/{complaintId}": {
+      "schema": { "$ref": "#/entities/Complaint" },
+      "description": "Support complaints managed by admins."
+    },
+    "/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Immutable admin audit logs."
+    }
+  }
+}

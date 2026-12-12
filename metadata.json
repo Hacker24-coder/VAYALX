@@ -1,0 +1,6 @@
+{
+  "name": "VAYALX",
+  "description": "Smart Farming. Direct Connections. Minimalist SaaS agricultural platform connecting Tamil Nadu farmers, customers, delivery partners, and administrators.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
