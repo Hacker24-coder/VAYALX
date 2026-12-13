@@ -4,12 +4,15 @@ import android.content.Context
 import com.example.R
 import com.example.data.catalog.OfficialSchemesCatalog
 import com.example.data.remote.RazorpayPaymentGateway
-import com.example.data.remote.SplitRecipientInstruction
+import com.example.data.remote.RouteTransferRecipient
 import com.example.domain.engine.CustomerCheckoutPaymentDetails
 import com.example.domain.engine.DeliveryPricingEngine
 import com.example.domain.engine.DeliveryWorkflowEngine
+import com.example.domain.engine.ExceptionScenario
 import com.example.domain.engine.PaymentValidationEngine
 import com.example.domain.engine.PayoutBankDetailsInput
+import com.example.domain.engine.SettlementEligibilityResult
+import com.example.domain.engine.SettlementPolicyEngine
 import com.example.domain.model.AuditLogRecord
 import com.example.domain.model.isPreAuthorizedAdminEmail
 import com.example.domain.model.CartItem
@@ -27,6 +30,7 @@ import com.example.domain.model.OrderRecord
 import com.example.domain.model.OrderStatus
 import com.example.domain.model.PaymentRecord
 import com.example.domain.model.PaymentStatus
+import com.example.domain.model.PlatformPricingConfig
 import com.example.domain.model.PrivateUserData
 import com.example.domain.model.Product
 import com.example.domain.model.ProductCategory
@@ -34,6 +38,8 @@ import com.example.domain.model.ProductStatus
 import com.example.domain.model.RefundRecord
 import com.example.domain.model.ReviewRecord
 import com.example.domain.model.SettlementRecord
+import com.example.domain.model.SettlementReviewRequest
+import com.example.domain.model.SettlementStatus
 import com.example.domain.model.TamilNaduDistricts
 import com.example.domain.model.UserAccount
 import com.example.domain.model.UserRole
@@ -173,8 +179,13 @@ class VayalxRepository(
         bankName: String? = null,
         bankUpiId: String? = null
     ): Result<UserAccount> {
-        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
-        val email = auth.currentUser?.email ?: return Result.failure(IllegalStateException("Verified email required"))
+        val user = auth.currentUser ?: return Result.failure(IllegalStateException("Not signed in"))
+        val uid = user.uid
+        val tokenClaims = runCatching { user.getIdToken(false).await().claims }.getOrNull().orEmpty()
+        val email = user.email?.takeIf { it.isNotBlank() }
+            ?: (tokenClaims["email"] as? String)?.takeIf { it.isNotBlank() }
+            ?: return Result.failure(IllegalStateException("Verified email required"))
+        val isEmailVerifiedClaim = user.isEmailVerified || (tokenClaims["email_verified"] as? Boolean == true)
         val path = "users/$uid"
 
         return try {
@@ -205,7 +216,7 @@ class VayalxRepository(
             }
 
             val isPreAuthorizedAdmin =
-                isPreAuthorizedAdminEmail(email) && auth.currentUser?.isEmailVerified == true
+                isPreAuthorizedAdminEmail(email) && isEmailVerifiedClaim
             if (role == UserRole.ADMIN && !isPreAuthorizedAdmin) {
                 return Result.failure(SecurityException("Public registration as Administrator is prohibited."))
             }
@@ -724,6 +735,20 @@ class VayalxRepository(
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 ).await()
+                runCatching {
+                    db.collection("orders").document(group.orderId).update(
+                        mapOf(
+                            "orderStatus" to OrderStatus.AWAITING_PICKUP.name,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                    db.collection("settlementRequests").document(group.orderId).update(
+                        mapOf(
+                            "orderStatus" to OrderStatus.AWAITING_PICKUP.name,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
             } else {
                 db.collection("farmerOrderGroups").document(group.id).update(
                     mapOf(
@@ -731,19 +756,150 @@ class VayalxRepository(
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 ).await()
+
+                if (nextStatus == FarmerGroupStatus.REJECTED) {
+                    // Section F: Farmer rejection stops settlement workflow, pays ₹0 to Farmer & Driver, and initiates full customer refund.
+                    val policy = SettlementPolicyEngine.evaluateExceptionImpact(ExceptionScenario.FARMER_REJECTED)
+                    val rejectReason = "Farmer ${group.farmerName} could not fulfil produce order — settlement halted & customer refund initiated"
+                    val orderSnap = runCatching { db.collection("orders").document(group.orderId).get().await() }.getOrNull()
+                    val orderTotal = orderSnap?.getDouble("grandTotal") ?: (group.productSubtotal + group.deliveryAllocation + group.platformFeeAmount)
+                    runCatching {
+                        db.collection("orders").document(group.orderId).update(
+                            mapOf(
+                                "orderStatus" to policy.resultingOrderStatus.name,
+                                "settlementStatus" to policy.resultingSettlementStatus.name,
+                                "cancellationReason" to rejectReason.take(300),
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        ).await()
+                    }
+                    runCatching {
+                        db.collection("settlementRequests").document(group.orderId).update(
+                            mapOf(
+                                "orderStatus" to policy.resultingOrderStatus.name,
+                                "settlementStatus" to policy.resultingSettlementStatus.name,
+                                "transferStatus" to policy.resultingSettlementStatus.name,
+                                "refundDisputeStatus" to policy.resultingDisputeStatus,
+                                "decisionReason" to policy.policySummary.take(300),
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        ).await()
+                    }
+                    runCatching {
+                        db.collection("refunds").document().set(
+                            mapOf(
+                                "orderId" to group.orderId,
+                                "paymentId" to "pay_${group.orderId.take(24)}",
+                                "customerId" to group.customerId,
+                                "amount" to orderTotal,
+                                "reason" to rejectReason.take(300),
+                                "status" to "REQUESTED",
+                                "createdAt" to FieldValue.serverTimestamp(),
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        ).await()
+                    }
+                } else {
+                    val syncedOrderStatus = when (nextStatus) {
+                        FarmerGroupStatus.ACCEPTED -> OrderStatus.ACCEPTED
+                        FarmerGroupStatus.PREPARING -> OrderStatus.PREPARING
+                        else -> null
+                    }
+                    if (syncedOrderStatus != null) {
+                        runCatching {
+                            db.collection("orders").document(group.orderId).update(
+                                mapOf(
+                                    "orderStatus" to syncedOrderStatus.name,
+                                    "updatedAt" to FieldValue.serverTimestamp()
+                                )
+                            ).await()
+                            db.collection("settlementRequests").document(group.orderId).update(
+                                mapOf(
+                                    "orderStatus" to syncedOrderStatus.name,
+                                    "updatedAt" to FieldValue.serverTimestamp()
+                                )
+                            ).await()
+                        }
+                    }
+                }
             }
 
             emitSafeNotification(
                 recipientId = group.customerId,
                 category = "ORDER",
-                title = "Order Status Updated",
-                body = "Farmer ${group.farmerName} marked your ${group.totalKg} kg produce group as ${nextStatus.name.replace('_', ' ')}."
+                title = if (nextStatus == FarmerGroupStatus.REJECTED) "Order Rejected — Refund Initiated" else "Order Status Updated",
+                body = if (nextStatus == FarmerGroupStatus.REJECTED) {
+                    "Farmer ${group.farmerName} could not fulfil your order. Settlement has been stopped and your full UPI refund has been initiated."
+                } else {
+                    "Farmer ${group.farmerName} marked your ${group.totalKg} kg produce group as ${nextStatus.name.replace('_', ' ')}."
+                }
             )
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    // ==================== PLATFORM PRICING CONFIG (1%–3% FEE) ====================
+
+    fun observePlatformPricingConfig(): Flow<PlatformPricingConfig> = flow {
+        emitAll(
+            db.collection("platformConfig").document("pricing")
+                .snapshots()
+                .map { snap ->
+                    val config = if (snap.exists()) {
+                        snap.toObject(PlatformPricingConfig::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    } else null
+                    val clamped = (config?.platformFeePercent ?: DeliveryPricingEngine.DEFAULT_PLATFORM_FEE_PERCENT)
+                        .coerceIn(DeliveryPricingEngine.MIN_PLATFORM_FEE_PERCENT, DeliveryPricingEngine.MAX_PLATFORM_FEE_PERCENT)
+                    (config ?: PlatformPricingConfig()).copy(platformFeePercent = clamped)
+                }
+                .catch { error ->
+                    val fsErr = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (fsErr == null && error is CancellationException) throw error
+                    emit(PlatformPricingConfig())
+                }
+        )
+    }
+
+    suspend fun getPlatformFeePercent(): Double {
+        return runCatching {
+            val snap = db.collection("platformConfig").document("pricing").get().await()
+            val raw = snap.getDouble("platformFeePercent") ?: DeliveryPricingEngine.DEFAULT_PLATFORM_FEE_PERCENT
+            DeliveryPricingEngine.validatePlatformFeePercent(raw)
+        }.getOrDefault(DeliveryPricingEngine.DEFAULT_PLATFORM_FEE_PERCENT)
+    }
+
+    suspend fun adminUpdatePlatformFeePercent(adminEmail: String, newFeePercent: Double): Result<Unit> {
+        val adminUid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
+        val path = "platformConfig/pricing"
+        return try {
+            val validated = DeliveryPricingEngine.validatePlatformFeePercent(newFeePercent)
+            db.collection("platformConfig").document("pricing").set(
+                mapOf(
+                    "platformFeePercent" to validated,
+                    "updatedByAdminEmail" to adminEmail,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            writeAuditLog(
+                actorId = adminUid,
+                actorEmail = adminEmail,
+                action = "UPDATE_PLATFORM_FEE",
+                targetCollection = "platformConfig",
+                targetId = "pricing",
+                summary = "Configured VAYALX Platform Fee to $validated% (bounded 1%–3% of product subtotal)."
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
             Result.failure(e)
         }
     }
@@ -856,7 +1012,7 @@ class VayalxRepository(
         deliveryAddress: String,
         district: String,
         confirmedDeliveryCoord: GeoPointCoord? = null,
-        paymentDetails: CustomerCheckoutPaymentDetails? = null
+        paymentDetails: CustomerCheckoutPaymentDetails
     ): Result<Pair<String, PaymentStatus>> {
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
         var path = "orders"
@@ -866,11 +1022,11 @@ class VayalxRepository(
                 .filter { it.productId.isNotBlank() && it.quantityKg >= 1 && it.pricePerKg > 0.0 }
             require(validCartItems.isNotEmpty()) { "Your cart is empty." }
             require(deliveryAddress.trim().length >= 5) { "Enter a valid delivery address." }
-            if (paymentDetails != null) {
-                val payValidation = PaymentValidationEngine.validateCustomerCheckoutPayment(paymentDetails)
-                require(payValidation.isValid) {
-                    payValidation.firstError ?: "Please fill in valid compulsory payment details."
-                }
+
+            // Strict UPI-Only Policy: Cash on Delivery, Cards, Net Banking, and manual payment refs are disabled
+            val payValidation = PaymentValidationEngine.validateCustomerCheckoutPayment(paymentDetails)
+            require(payValidation.isValid) {
+                payValidation.firstError ?: "Please enter valid UPI payment details."
             }
 
             val safeCustomerName = customerAccount.fullName.trim().let { if (it.length >= 2) it.take(80) else "Customer" }
@@ -878,14 +1034,19 @@ class VayalxRepository(
             val safeAddress = deliveryAddress.trim().take(300)
             val validDropCoord = confirmedDeliveryCoord?.takeIf { it.isValid() }
 
-            val snapshot = DeliveryPricingEngine.calculateCheckoutSnapshot(validCartItems)
+            val platformFeePercent = getPlatformFeePercent()
+            val snapshot = DeliveryPricingEngine.calculateCheckoutSnapshot(validCartItems, platformFeePercent)
 
             val orderRef = db.collection("orders").document()
             path = orderRef.path
 
-            // Initiate Razorpay server order (honest boundary — NEVER simulates VERIFIED_PAID)
-            val paymentOutcome = paymentGateway.initiateServerOrder(
+            // Initiate strict UPI-only Razorpay server order (NEVER simulates CAPTURED on client)
+            val paymentOutcome = paymentGateway.initiateUpiGatewayOrder(
                 vayalxOrderId = orderRef.id,
+                productSubtotalInr = snapshot.totalProductSubtotal,
+                deliveryChargeInr = snapshot.totalDeliveryAllocation,
+                platformFeeInr = snapshot.platformFeeAmount,
+                platformFeePercent = snapshot.platformFeePercent,
                 grandTotalInr = snapshot.grandTotal,
                 paymentDetails = paymentDetails
             )
@@ -915,17 +1076,26 @@ class VayalxRepository(
                 }
             }.await()
 
+            val initialPaymentStatus = paymentOutcome.recordedStatus // CREATED or PENDING (never simulated CAPTURED)
+            val farmerIdsList = snapshot.farmerGroups.map { it.farmerId }
+
             val orderPayload = mutableMapOf<String, Any>(
                 "customerId" to uid,
                 "customerName" to safeCustomerName,
                 "deliveryAddress" to safeAddress,
                 "district" to safeDistrict,
-                "farmerIds" to snapshot.farmerGroups.map { it.farmerId },
+                "farmerIds" to farmerIdsList,
                 "totalProductSubtotal" to snapshot.totalProductSubtotal,
                 "totalDeliveryAllocation" to snapshot.totalDeliveryAllocation,
+                "platformFeePercent" to snapshot.platformFeePercent,
+                "platformFeeAmount" to snapshot.platformFeeAmount,
                 "grandTotal" to snapshot.grandTotal,
-                "paymentStatus" to PaymentStatus.AWAITING_VERIFICATION.name,
-                "orderStatus" to OrderStatus.PLACED.name,
+                "paymentStatus" to initialPaymentStatus.name,
+                "orderStatus" to OrderStatus.AWAITING_FARMER.name,
+                "settlementStatus" to SettlementStatus.NOT_ELIGIBLE.name,
+                "customerReceiptConfirmed" to false,
+                "deliveryVerifiedByAdmin" to false,
+                "disputeStatus" to "NONE",
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
@@ -936,45 +1106,56 @@ class VayalxRepository(
             orderRef.set(orderPayload).await()
 
             val paymentRef = db.collection("payments").document()
-            val instrumentSummary = paymentDetails?.toSafeMaskedSummary()?.take(120)
-            val escrowNote = buildString {
-                if (!instrumentSummary.isNullOrBlank()) append("$instrumentSummary · ")
-                append("Held in Admin Escrow — awaiting administrator approval to split ₹${snapshot.totalProductSubtotal} (Farmer) + ₹${snapshot.totalDeliveryAllocation} (Delivery Partner).")
-            }
+            val instrumentSummary = paymentDetails.toSafeMaskedSummary().take(120)
             val paymentPayload = mutableMapOf<String, Any>(
                 "orderId" to orderRef.id,
                 "customerId" to uid,
                 "amount" to snapshot.grandTotal,
                 "currency" to "INR",
                 "gatewayProvider" to "RAZORPAY",
-                "status" to PaymentStatus.AWAITING_VERIFICATION.name,
-                "verificationNote" to escrowNote.take(300),
+                "paymentMethod" to "UPI",
+                "payerInstrumentSummary" to instrumentSummary,
+                "billingPhone" to paymentDetails.billingPhone.trim().take(20),
+                "billingEmail" to paymentDetails.billingEmail.trim().take(120),
+                "gatewaySignatureVerified" to false,
+                "status" to initialPaymentStatus.name,
+                "verificationNote" to paymentOutcome.note.take(300),
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
             if (!paymentOutcome.gatewayOrderId.isNullOrBlank()) {
                 paymentPayload["gatewayOrderId"] = paymentOutcome.gatewayOrderId
             }
-            val externalRef = paymentDetails?.externalTransactionRef?.trim().orEmpty()
-            if (externalRef.isNotBlank()) {
-                paymentPayload["gatewayPaymentId"] = externalRef.take(128)
-            }
-            if (paymentDetails != null) {
-                paymentPayload["paymentMethod"] = paymentDetails.method.apiValue
-                if (!instrumentSummary.isNullOrBlank()) {
-                    paymentPayload["payerInstrumentSummary"] = instrumentSummary
-                }
-                if (paymentDetails.billingPhone.isNotBlank()) {
-                    paymentPayload["billingPhone"] = paymentDetails.billingPhone.trim().take(20)
-                }
-                if (paymentDetails.billingEmail.isNotBlank()) {
-                    paymentPayload["billingEmail"] = paymentDetails.billingEmail.trim().take(120)
-                }
-            }
             paymentRef.set(paymentPayload).await()
 
-            // Create independent farmer order groups.
-            // Funds are held in Admin Escrow first; settlements split to Farmer & Delivery Partner ONLY after Admin approves.
+            // Create Order-keyed Controlled Settlement Review Request (starts NOT_ELIGIBLE — NEVER released on payment!)
+            val settlementReqPayload = mapOf(
+                "orderId" to orderRef.id,
+                "paymentId" to paymentRef.id,
+                "customerId" to uid,
+                "customerName" to safeCustomerName,
+                "farmerIds" to farmerIdsList,
+                "deliveryPartnerIds" to emptyList<String>(),
+                "paymentStatus" to initialPaymentStatus.name,
+                "orderStatus" to OrderStatus.AWAITING_FARMER.name,
+                "deliveryStatus" to DeliveryStatus.WAITING_FOR_ASSIGNMENT.name,
+                "customerReceiptConfirmed" to false,
+                "deliveryVerifiedByAdmin" to false,
+                "refundDisputeStatus" to "NONE",
+                "farmerAllocation" to snapshot.totalProductSubtotal,
+                "deliveryAllocation" to snapshot.totalDeliveryAllocation,
+                "platformFeePercent" to snapshot.platformFeePercent,
+                "platformFeeAmount" to snapshot.platformFeeAmount,
+                "grandTotal" to snapshot.grandTotal,
+                "settlementStatus" to SettlementStatus.NOT_ELIGIBLE.name,
+                "transferStatus" to SettlementStatus.NOT_ELIGIBLE.name,
+                "idempotencyKey" to "vayalx_settle_${orderRef.id}",
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            db.collection("settlementRequests").document(orderRef.id).set(settlementReqPayload).await()
+
+            // Create independent per-farmer order groups (100% produce subtotal belongs to Farmer, zero fee deduction)
             snapshot.farmerGroups.forEach { fg ->
                 val groupRef = db.collection("farmerOrderGroups").document()
                 val summary = fg.items.joinToString("; ") { "${it.productName} (${it.quantityKg} kg @ ₹${it.pricePerKg})" }
@@ -1000,6 +1181,8 @@ class VayalxRepository(
                     "appliedRatePerKg" to fg.appliedRatePerKg,
                     "deliveryAllocation" to fg.deliveryAllocation,
                     "productSubtotal" to fg.productSubtotal,
+                    "platformFeePercent" to fg.platformFeePercent,
+                    "platformFeeAmount" to fg.platformFeeAmount,
                     "groupStatus" to FarmerGroupStatus.PENDING.name,
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
@@ -1017,8 +1200,8 @@ class VayalxRepository(
                 emitSafeNotification(
                     recipientId = fg.farmerId,
                     category = "ORDER",
-                    title = "New Produce Order (Payment in Admin Escrow)",
-                    body = "You received a ${fg.totalKg} kg order. Customer payment is held with Administration and splits to you upon Admin approval."
+                    title = "New Prepaid UPI Order",
+                    body = "You received a ${fg.totalKg} kg order (100% produce share: ₹${fg.productSubtotal}). Settlement enters Admin Review after delivery & receipt confirmation."
                 )
             }
 
@@ -1029,7 +1212,7 @@ class VayalxRepository(
                 }
             }
 
-            Result.success(orderRef.id to PaymentStatus.AWAITING_VERIFICATION)
+            Result.success(orderRef.id to initialPaymentStatus)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -1057,16 +1240,155 @@ class VayalxRepository(
         val path = "orders/${order.id}"
         return try {
             require(order.customerId == uid) { "Cannot cancel another user's order." }
-            require(order.parsedOrderStatus == OrderStatus.PLACED || order.parsedOrderStatus == OrderStatus.CONFIRMED) {
+            require(order.parsedOrderStatus == OrderStatus.AWAITING_FARMER || order.parsedOrderStatus == OrderStatus.ACCEPTED) {
                 "Order is no longer eligible for cancellation."
             }
+            val cleanReason = reason.trim().ifBlank { "Cancelled by customer" }.take(300)
             db.collection("orders").document(order.id).update(
                 mapOf(
                     "orderStatus" to OrderStatus.CANCELLED.name,
-                    "cancellationReason" to reason.trim().ifBlank { "Cancelled by customer" }.take(300),
+                    "settlementStatus" to SettlementStatus.REVERSED.name,
+                    "cancellationReason" to cleanReason,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
+            runCatching {
+                db.collection("settlementRequests").document(order.id).update(
+                    mapOf(
+                        "orderStatus" to OrderStatus.CANCELLED.name,
+                        "settlementStatus" to SettlementStatus.REVERSED.name,
+                        "transferStatus" to SettlementStatus.REVERSED.name,
+                        "refundDisputeStatus" to "REFUND_REQUESTED",
+                        "decisionReason" to cleanReason,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Controlled Settlement Step 9: Customer confirms receipt of a DELIVERED order.
+     * Advances settlement to AWAITING_ADMIN_REVIEW only when payment is CAPTURED and no dispute/refund exists.
+     */
+    suspend fun confirmCustomerReceipt(order: OrderRecord): Result<String> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
+        val path = "orders/${order.id}"
+        return try {
+            require(order.customerId == uid) { "Only the ordering customer can confirm receipt." }
+            require(order.parsedOrderStatus == OrderStatus.DELIVERED) { "Receipt can only be confirmed after delivery is completed." }
+            require(!order.customerReceiptConfirmed) { "Receipt has already been confirmed for this order." }
+
+            val canEnterReview = SettlementPolicyEngine.canEnterAdminReview(
+                paymentStatus = order.parsedPaymentStatus,
+                orderStatus = order.parsedOrderStatus,
+                deliveryStatus = DeliveryStatus.DELIVERED,
+                receiptVerified = true,
+                refundDisputeStatus = order.disputeStatus,
+                currentSettlementStatus = order.parsedSettlementStatus
+            )
+            val nextSettlementStatus = if (canEnterReview) {
+                SettlementStatus.AWAITING_ADMIN_REVIEW
+            } else {
+                order.parsedSettlementStatus
+            }
+
+            db.collection("orders").document(order.id).update(
+                mapOf(
+                    "customerReceiptConfirmed" to true,
+                    "settlementStatus" to nextSettlementStatus.name,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+
+            runCatching {
+                db.collection("settlementRequests").document(order.id).update(
+                    mapOf(
+                        "customerReceiptConfirmed" to true,
+                        "settlementStatus" to nextSettlementStatus.name,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+
+            val msg = if (canEnterReview) {
+                "Delivery receipt confirmed. Settlement has entered Administrator Review."
+            } else {
+                "Delivery receipt confirmed. Settlement remains ${nextSettlementStatus.labelEn} until UPI gateway capture is verified."
+            }
+            Result.success(msg)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Section F: Customer reports a product problem -> creates linked complaint + refund review
+     * and pauses settlement in DISPUTED state without automatically reversing all parties.
+     */
+    suspend fun reportOrderProductIssue(order: OrderRecord, issueDetails: String): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
+        val path = "orders/${order.id}"
+        return try {
+            val clean = issueDetails.trim()
+            require(clean.length >= 5) { "Please describe the product issue (at least 5 characters)." }
+            val policy = SettlementPolicyEngine.evaluateExceptionImpact(ExceptionScenario.CUSTOMER_PRODUCT_DISPUTE)
+
+            db.collection("complaints").document().set(
+                mapOf(
+                    "reporterId" to uid,
+                    "reporterRole" to UserRole.CUSTOMER.apiValue,
+                    "subject" to "Product Issue — Order #${order.id.take(8)}",
+                    "details" to clean.take(800),
+                    "orderId" to order.id,
+                    "status" to "OPEN",
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+
+            db.collection("refunds").document().set(
+                mapOf(
+                    "orderId" to order.id,
+                    "paymentId" to "pay_${order.id.take(24)}",
+                    "customerId" to uid,
+                    "amount" to order.grandTotal,
+                    "reason" to "Product issue dispute: ${clean.take(260)}",
+                    "status" to "REQUESTED",
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+
+            db.collection("orders").document(order.id).update(
+                mapOf(
+                    "orderStatus" to policy.resultingOrderStatus.name,
+                    "disputeStatus" to "OPEN",
+                    "settlementStatus" to policy.resultingSettlementStatus.name,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+
+            runCatching {
+                db.collection("settlementRequests").document(order.id).update(
+                    mapOf(
+                        "orderStatus" to policy.resultingOrderStatus.name,
+                        "refundDisputeStatus" to policy.resultingDisputeStatus,
+                        "settlementStatus" to policy.resultingSettlementStatus.name,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -1215,6 +1537,32 @@ class VayalxRepository(
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 ).await()
+                runCatching {
+                    db.collection("settlementRequests").document(assignment.orderId).update(
+                        mapOf(
+                            "deliveryPartnerIds" to FieldValue.arrayUnion(uid),
+                            "deliveryStatus" to DeliveryStatus.PICKED_UP.name,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
+            } else if (nextStatus == DeliveryStatus.OUT_FOR_DELIVERY) {
+                runCatching {
+                    db.collection("orders").document(assignment.orderId).update(
+                        mapOf(
+                            "orderStatus" to OrderStatus.OUT_FOR_DELIVERY.name,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                    db.collection("settlementRequests").document(assignment.orderId).update(
+                        mapOf(
+                            "deliveryPartnerIds" to FieldValue.arrayUnion(uid),
+                            "orderStatus" to OrderStatus.OUT_FOR_DELIVERY.name,
+                            "deliveryStatus" to DeliveryStatus.OUT_FOR_DELIVERY.name,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
             } else if (nextStatus == DeliveryStatus.DELIVERED) {
                 db.collection("farmerOrderGroups").document(assignment.groupId).update(
                     mapOf(
@@ -1222,24 +1570,43 @@ class VayalxRepository(
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 ).await()
-                // Avoid duplicate delivery settlements if Admin already created/completed one for this partner & group
-                val myExistingSettles = db.collection("settlements")
-                    .whereEqualTo("recipientId", uid)
-                    .get()
-                    .await()
-                    .toObjects(SettlementRecord::class.java)
-                val alreadySettled = myExistingSettles.any { it.groupId == assignment.groupId }
-                if (!alreadySettled) {
-                    db.collection("settlements").document().set(
+                // Controlled Settlement Workflow: delivery completion updates status to DELIVERED
+                // Settlement stays NOT_ELIGIBLE until Customer confirms receipt (or Admin verifies completion)!
+                runCatching {
+                    db.collection("orders").document(assignment.orderId).update(
                         mapOf(
-                            "orderId" to assignment.orderId,
-                            "groupId" to assignment.groupId,
-                            "recipientId" to uid,
-                            "recipientRole" to UserRole.DELIVERY_PARTNER.apiValue,
-                            "amount" to assignment.deliveryAllocation,
-                            "status" to "PENDING",
-                            "referenceNote" to "Delivery share (${assignment.totalKg} kg) — awaiting Admin payout split release",
-                            "createdAt" to FieldValue.serverTimestamp(),
+                            "orderStatus" to OrderStatus.DELIVERED.name,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                    db.collection("settlementRequests").document(assignment.orderId).update(
+                        mapOf(
+                            "deliveryPartnerIds" to FieldValue.arrayUnion(uid),
+                            "orderStatus" to OrderStatus.DELIVERED.name,
+                            "deliveryStatus" to DeliveryStatus.DELIVERED.name,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
+            } else if (nextStatus == DeliveryStatus.FAILED) {
+                // Section F: Delivery failure places order into DISPUTED review state; do NOT auto-reverse all parties!
+                val policy = SettlementPolicyEngine.evaluateExceptionImpact(ExceptionScenario.DELIVERY_FAILED)
+                runCatching {
+                    db.collection("orders").document(assignment.orderId).update(
+                        mapOf(
+                            "orderStatus" to policy.resultingOrderStatus.name,
+                            "disputeStatus" to "OPEN",
+                            "settlementStatus" to policy.resultingSettlementStatus.name,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                    db.collection("settlementRequests").document(assignment.orderId).update(
+                        mapOf(
+                            "deliveryPartnerIds" to FieldValue.arrayUnion(uid),
+                            "orderStatus" to policy.resultingOrderStatus.name,
+                            "deliveryStatus" to DeliveryStatus.FAILED.name,
+                            "refundDisputeStatus" to policy.resultingDisputeStatus,
+                            "settlementStatus" to policy.resultingSettlementStatus.name,
                             "updatedAt" to FieldValue.serverTimestamp()
                         )
                     ).await()
@@ -1255,8 +1622,12 @@ class VayalxRepository(
             emitSafeNotification(
                 recipientId = assignment.customerId,
                 category = "DELIVERY",
-                title = "Delivery Progress",
-                body = "Your produce delivery is now ${nextStatus.labelEn}."
+                title = if (nextStatus == DeliveryStatus.DELIVERED) "Order Delivered — Confirm Receipt" else "Delivery Progress",
+                body = when (nextStatus) {
+                    DeliveryStatus.DELIVERED -> "Your prepaid UPI order has been delivered. Please tap Confirm Receipt in Orders so settlement can enter Admin Review."
+                    DeliveryStatus.FAILED -> "Delivery encountered an issue and has been placed into Administrator review."
+                    else -> "Your produce delivery is now ${nextStatus.labelEn}."
+                }
             )
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -1455,6 +1826,9 @@ class VayalxRepository(
     fun observeAllSettlementsAdmin(): Flow<List<SettlementRecord>> =
         observeQuery("settlements", db.collection("settlements"), SettlementRecord::class.java)
 
+    fun observeAllSettlementRequestsAdmin(): Flow<List<SettlementReviewRequest>> =
+        observeQuery("settlementRequests", db.collection("settlementRequests"), SettlementReviewRequest::class.java)
+
     fun observeAllComplaintsAdmin(): Flow<List<ComplaintRecord>> =
         observeQuery("complaints", db.collection("complaints"), ComplaintRecord::class.java)
 
@@ -1555,84 +1929,230 @@ class VayalxRepository(
     }
 
     /**
-     * Admin Escrow Approval & Split Disbursement:
-     * Customer payment arrives with Admin first. Only when Admin approves here does
-     * the amount split into two payouts: Farmer (100% produce subtotal) and Delivery Partner (delivery fee).
+     * Queries the backend payment verification endpoint for gateway-confirmed UPI CAPTURE.
+     * NEVER simulates CAPTURED or releases settlements immediately on payment confirmation!
      */
-    suspend fun adminApprovePaymentAndSplitPayout(
+    suspend fun adminSyncPaymentGatewayStatus(
         adminEmail: String,
         payment: PaymentRecord
-    ): Result<Unit> {
+    ): Result<String> {
         val adminUid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
         val path = "payments/${payment.id}"
         return try {
-            // Idempotency guard: prevent double-tap duplicate ledger entries & settlements
-            val payRef = db.collection("payments").document(payment.id)
-            val latestPay = payRef.get().await()
-            if (latestPay.getString("status") == PaymentStatus.VERIFIED_PAID.name) {
-                return Result.failure(IllegalStateException("Payment has already been approved and split."))
+            val outcome = paymentGateway.verifyUpiGatewayPayment(
+                vayalxOrderId = payment.orderId,
+                gatewayOrderId = payment.gatewayOrderId
+            )
+            if (!outcome.verifiedCaptured) {
+                return Result.failure(IllegalStateException(outcome.note))
             }
 
-            // 1. Mark Payment VERIFIED_PAID
-            payRef.update(
-                mapOf(
-                    "status" to PaymentStatus.VERIFIED_PAID.name,
-                    "verificationNote" to "Approved by Admin ($adminEmail) — split disbursed to Farmer & Delivery Partner",
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
+            val updates = mutableMapOf<String, Any>(
+                "status" to PaymentStatus.CAPTURED.name,
+                "gatewaySignatureVerified" to true,
+                "verificationNote" to outcome.note.take(300),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (!outcome.gatewayPaymentId.isNullOrBlank()) {
+                updates["gatewayPaymentId"] = outcome.gatewayPaymentId.take(128)
+            }
+            if (!outcome.webhookEventId.isNullOrBlank()) {
+                updates["webhookEventId"] = outcome.webhookEventId.take(128)
+            }
+            db.collection("payments").document(payment.id).update(updates).await()
 
-            // 2. Update Order paymentStatus to VERIFIED_PAID
             val orderRef = db.collection("orders").document(payment.orderId)
             val orderSnap = orderRef.get().await()
             if (orderSnap.exists()) {
-                val curOrderStatus = orderSnap.getString("orderStatus") ?: OrderStatus.PLACED.name
-                val nextOrderStatus = if (curOrderStatus == OrderStatus.PLACED.name) OrderStatus.CONFIRMED.name else curOrderStatus
+                val order = orderSnap.toObject(OrderRecord::class.java)
+                val readyForReview = order != null && SettlementPolicyEngine.canEnterAdminReview(
+                    paymentStatus = PaymentStatus.CAPTURED,
+                    orderStatus = order.parsedOrderStatus,
+                    deliveryStatus = if (order.parsedOrderStatus == OrderStatus.DELIVERED) DeliveryStatus.DELIVERED else DeliveryStatus.WAITING_FOR_ASSIGNMENT,
+                    receiptVerified = order.isReceiptVerified,
+                    refundDisputeStatus = order.disputeStatus,
+                    currentSettlementStatus = order.parsedSettlementStatus
+                )
+                val nextSettle = if (readyForReview) SettlementStatus.AWAITING_ADMIN_REVIEW else order?.parsedSettlementStatus ?: SettlementStatus.NOT_ELIGIBLE
                 orderRef.update(
                     mapOf(
-                        "paymentStatus" to PaymentStatus.VERIFIED_PAID.name,
-                        "orderStatus" to nextOrderStatus,
+                        "paymentStatus" to PaymentStatus.CAPTURED.name,
+                        "settlementStatus" to nextSettle.name,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+                runCatching {
+                    db.collection("settlementRequests").document(payment.orderId).update(
+                        mapOf(
+                            "paymentStatus" to PaymentStatus.CAPTURED.name,
+                            "settlementStatus" to nextSettle.name,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
+            }
+
+            writeAuditLog(
+                actorId = adminUid,
+                actorEmail = adminEmail,
+                action = "VERIFY_UPI_CAPTURE",
+                targetCollection = "payments",
+                targetId = payment.id,
+                summary = "Gateway verified UPI CAPTURED for Order #${payment.orderId.take(8)} (${outcome.gatewayPaymentId ?: "verified"}). Settlement awaits delivery & admin review."
+            )
+            Result.success(outcome.note)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Step 9 Authorised Delivery Verification (Admin):
+     * Marks a DELIVERED order as delivery-verified when customer has not tapped Confirm Receipt,
+     * advancing the settlement to AWAITING_ADMIN_REVIEW if UPI payment is CAPTURED and clean.
+     */
+    suspend fun adminVerifyDeliveryCompletion(
+        adminEmail: String,
+        order: OrderRecord
+    ): Result<String> {
+        val adminUid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
+        val path = "orders/${order.id}"
+        return try {
+            require(order.parsedOrderStatus == OrderStatus.DELIVERED) {
+                "Order must be in DELIVERED status before verifying completion."
+            }
+            val canReview = SettlementPolicyEngine.canEnterAdminReview(
+                paymentStatus = order.parsedPaymentStatus,
+                orderStatus = order.parsedOrderStatus,
+                deliveryStatus = DeliveryStatus.DELIVERED,
+                receiptVerified = true,
+                refundDisputeStatus = order.disputeStatus,
+                currentSettlementStatus = order.parsedSettlementStatus
+            )
+            val nextSettle = if (canReview) SettlementStatus.AWAITING_ADMIN_REVIEW else order.parsedSettlementStatus
+
+            db.collection("orders").document(order.id).update(
+                mapOf(
+                    "deliveryVerifiedByAdmin" to true,
+                    "settlementStatus" to nextSettle.name,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            runCatching {
+                db.collection("settlementRequests").document(order.id).update(
+                    mapOf(
+                        "deliveryVerifiedByAdmin" to true,
+                        "settlementStatus" to nextSettle.name,
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 ).await()
             }
+            writeAuditLog(
+                actorId = adminUid,
+                actorEmail = adminEmail,
+                action = "VERIFY_DELIVERY_COMPLETION",
+                targetCollection = "orders",
+                targetId = order.id,
+                summary = "Authorised Admin delivery verification for Order #${order.id.take(8)}; settlement -> ${nextSettle.labelEn}."
+            )
+            Result.success("Delivery verified by Admin. Settlement status: ${nextSettle.labelEn}.")
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
 
-            // 3. Load farmerOrderGroups & deliveryAssignments for this order and split funds into TWO settlements
-            val groupsSnap = db.collection("farmerOrderGroups")
-                .whereEqualTo("orderId", payment.orderId)
+    /**
+     * Controlled Settlement Workflow Steps 11–15:
+     * Administrator reviews and approves release ONLY after full financial validation:
+     * - Prevents duplicate approvals & duplicate transfers.
+     * - Prevents transfers for unpaid, cancelled, disputed, or active-refund orders.
+     * - Verifies immutable 3-party allocations (Farmer 100% subtotal, Delivery 100% delivery charge, VAYALX 1%–3% platform fee).
+     * - Initiates Razorpay Route transfer (TRANSFER_INITIATED / TRANSFER_PENDING) — NEVER fakes SETTLED!
+     */
+    suspend fun adminApproveSettlementRelease(
+        adminEmail: String,
+        request: SettlementReviewRequest,
+        reason: String
+    ): Result<String> {
+        val adminUid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
+        val path = "settlementRequests/${request.orderId}"
+        return try {
+            val reasonErr = SettlementPolicyEngine.validateAdminDecisionReason(reason)
+            if (reasonErr != null) return Result.failure(IllegalArgumentException(reasonErr))
+            val cleanReason = reason.trim()
+
+            // Re-fetch authoritative records from Firestore so stale UI can never bypass validation
+            val reqRef = db.collection("settlementRequests").document(request.orderId)
+            val freshReq = reqRef.get().await().toObject(SettlementReviewRequest::class.java)
+                ?: return Result.failure(IllegalStateException("Settlement review record not found."))
+            val orderSnap = db.collection("orders").document(request.orderId).get().await()
+            val order = orderSnap.toObject(OrderRecord::class.java)
+                ?: return Result.failure(IllegalStateException("Associated order record not found."))
+
+            // Check for any active refunds on this order
+            val activeRefunds = db.collection("refunds")
+                .whereEqualTo("orderId", request.orderId)
                 .get()
                 .await()
-            val groups = groupsSnap.toObjects(FarmerOrderGroup::class.java)
+                .toObjects(RefundRecord::class.java)
+                .filter { it.status in setOf("REQUESTED", "APPROVED", "PROCESSED") }
+            if (activeRefunds.isNotEmpty()) {
+                return Result.failure(IllegalStateException("Settlement blocked: an active refund (${activeRefunds.first().status}) exists for this order."))
+            }
 
-            val assignSnap = db.collection("deliveryAssignments")
-                .whereEqualTo("orderId", payment.orderId)
+            // Run centralized financial policy gate (cannot be bypassed by Admin)
+            val eligibility = SettlementPolicyEngine.evaluateApprovalEligibility(
+                request = freshReq,
+                expectedSubtotal = order.totalProductSubtotal,
+                expectedDelivery = order.totalDeliveryAllocation,
+                expectedFeePercent = order.platformFeePercent
+            )
+            if (eligibility is SettlementEligibilityResult.Blocked) {
+                return Result.failure(IllegalStateException(eligibility.summary))
+            }
+
+            // Step 12: Record APPROVED state atomically with decision reason
+            reqRef.update(
+                mapOf(
+                    "settlementStatus" to SettlementStatus.APPROVED.name,
+                    "reviewedByAdminEmail" to adminEmail,
+                    "decisionReason" to cleanReason,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+
+            // Gather per-farmer & delivery partner payout instructions
+            val groups = db.collection("farmerOrderGroups")
+                .whereEqualTo("orderId", request.orderId)
                 .get()
                 .await()
-            val assignByGroup = assignSnap.toObjects(DeliveryAssignment::class.java)
+                .toObjects(FarmerOrderGroup::class.java)
+            val assignByGroup = db.collection("deliveryAssignments")
+                .whereEqualTo("orderId", request.orderId)
+                .get()
+                .await()
+                .toObjects(DeliveryAssignment::class.java)
                 .associateBy { it.groupId }
-
-            val existingSettleSnap = db.collection("settlements")
-                .whereEqualTo("orderId", payment.orderId)
+            val paymentRecord = db.collection("payments")
+                .whereEqualTo("orderId", request.orderId)
                 .get()
                 .await()
-            val existingSettles = existingSettleSnap.toObjects(SettlementRecord::class.java)
+                .toObjects(PaymentRecord::class.java)
+                .firstOrNull()
 
-            var farmerTotalSplit = 0.0
-            var deliveryTotalSplit = 0.0
-            val splitInstructions = mutableListOf<SplitRecipientInstruction>()
-
+            val routeRecipients = mutableListOf<RouteTransferRecipient>()
             groups.forEach { fg ->
-                // Share 1: Farmer (100% produce subtotal)
-                farmerTotalSplit += fg.productSubtotal
                 val farmerUser = runCatching {
-                    db.collection("users").document(fg.farmerId).get().await()
-                        .toObject(UserAccount::class.java)
+                    db.collection("users").document(fg.farmerId).get().await().toObject(UserAccount::class.java)
                 }.getOrNull()
-                val farmerBankTag = if (farmerUser?.hasBankDetails == true) {
-                    " -> ${farmerUser.bankName} ${farmerUser.maskedBankAccount} (${farmerUser.bankIfscCode})"
-                } else ""
                 if (farmerUser?.hasBankDetails == true) {
-                    splitInstructions += SplitRecipientInstruction(
+                    routeRecipients += RouteTransferRecipient(
                         recipientId = fg.farmerId,
                         recipientRole = UserRole.FARMER.apiValue,
                         amountInPaise = (fg.productSubtotal * 100).toLong(),
@@ -1642,154 +2162,292 @@ class VayalxRepository(
                         upiId = farmerUser.bankUpiId
                     )
                 }
+                val partnerId = assignByGroup[fg.id]?.assignedPartnerId.orEmpty()
+                if (partnerId.isNotBlank()) {
+                    val partnerUser = runCatching {
+                        db.collection("users").document(partnerId).get().await().toObject(UserAccount::class.java)
+                    }.getOrNull()
+                    if (partnerUser?.hasBankDetails == true) {
+                        routeRecipients += RouteTransferRecipient(
+                            recipientId = partnerId,
+                            recipientRole = UserRole.DELIVERY_PARTNER.apiValue,
+                            amountInPaise = (fg.deliveryAllocation * 100).toLong(),
+                            accountHolderName = partnerUser.bankAccountHolderName.orEmpty(),
+                            bankIfscCode = partnerUser.bankIfscCode.orEmpty(),
+                            maskedAccount = partnerUser.maskedBankAccount,
+                            upiId = partnerUser.bankUpiId
+                        )
+                    }
+                }
+            }
 
-                val existingFarmerSettle = existingSettles.firstOrNull {
+            // Step 13: Initiate supported Razorpay Route transfer (NEVER marks SETTLED without verified webhook!)
+            val transferOutcome = paymentGateway.initiateRouteTransfers(
+                vayalxOrderId = request.orderId,
+                paymentId = freshReq.paymentId,
+                gatewayOrderId = paymentRecord?.gatewayOrderId,
+                idempotencyKey = freshReq.idempotencyKey.ifBlank { "vayalx_settle_${request.orderId}" },
+                adminEmail = adminEmail,
+                decisionReason = cleanReason,
+                farmerAllocationInr = freshReq.farmerAllocation,
+                deliveryAllocationInr = freshReq.deliveryAllocation,
+                platformFeeInr = freshReq.platformFeeAmount,
+                recipients = routeRecipients
+            )
+
+            // Step 14: Persist transfer initiation status (TRANSFER_INITIATED or TRANSFER_PENDING)
+            val transferUpdates = mutableMapOf<String, Any>(
+                "settlementStatus" to transferOutcome.transferStatus.name,
+                "transferStatus" to transferOutcome.transferStatus.name,
+                "providerNote" to transferOutcome.note.take(350),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (!transferOutcome.gatewayTransferId.isNullOrBlank()) {
+                transferUpdates["gatewayTransferId"] = transferOutcome.gatewayTransferId.take(128)
+            }
+            reqRef.update(transferUpdates).await()
+
+            db.collection("orders").document(request.orderId).update(
+                mapOf(
+                    "settlementStatus" to transferOutcome.transferStatus.name,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+
+            // Step 15: Record per-recipient settlement records & immutable 3-party financial ledger entries
+            val existingSettles = db.collection("settlements")
+                .whereEqualTo("orderId", request.orderId)
+                .get()
+                .await()
+                .toObjects(SettlementRecord::class.java)
+
+            groups.forEach { fg ->
+                // 1. Farmer allocation (100% produce subtotal — zero platform fee deduction)
+                val farmerAlready = existingSettles.any {
                     it.groupId == fg.id && it.recipientRole == UserRole.FARMER.apiValue
                 }
-                val farmerNote = "Admin-approved split payout (Farmer share) for ${fg.totalKg} kg$farmerBankTag".take(200)
-                if (existingFarmerSettle != null) {
-                    db.collection("settlements").document(existingFarmerSettle.id).update(
+                if (!farmerAlready) {
+                    val fSettle = mutableMapOf<String, Any>(
+                        "orderId" to request.orderId,
+                        "groupId" to fg.id,
+                        "recipientId" to fg.farmerId,
+                        "recipientRole" to UserRole.FARMER.apiValue,
+                        "amount" to fg.productSubtotal,
+                        "status" to transferOutcome.transferStatus.name,
+                        "decisionReason" to cleanReason,
+                        "referenceNote" to "100% produce share (${fg.totalKg} kg) — ${transferOutcome.transferStatus.labelEn}".take(200),
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                    if (!transferOutcome.gatewayTransferId.isNullOrBlank()) {
+                        fSettle["gatewayTransferId"] = transferOutcome.gatewayTransferId.take(128)
+                    }
+                    db.collection("settlements").document().set(fSettle).await()
+
+                    db.collection("ledgerEntries").document().set(
                         mapOf(
-                            "status" to "COMPLETED",
-                            "referenceNote" to farmerNote,
-                            "updatedAt" to FieldValue.serverTimestamp()
-                        )
-                    ).await()
-                } else {
-                    db.collection("settlements").document().set(
-                        mapOf(
-                            "orderId" to payment.orderId,
+                            "orderId" to request.orderId,
                             "groupId" to fg.id,
-                            "recipientId" to fg.farmerId,
-                            "recipientRole" to UserRole.FARMER.apiValue,
+                            "entryType" to "PRODUCT_SUBTOTAL",
+                            "payerId" to order.customerId,
+                            "beneficiaryId" to fg.farmerId,
                             "amount" to fg.productSubtotal,
-                            "status" to "COMPLETED",
-                            "referenceNote" to farmerNote,
-                            "createdAt" to FieldValue.serverTimestamp(),
-                            "updatedAt" to FieldValue.serverTimestamp()
+                            "createdAt" to FieldValue.serverTimestamp()
                         )
                     ).await()
                 }
-                db.collection("ledgerEntries").document().set(
-                    mapOf(
-                        "orderId" to payment.orderId,
-                        "groupId" to fg.id,
-                        "entryType" to "PRODUCT_SUBTOTAL",
-                        "payerId" to payment.customerId,
-                        "beneficiaryId" to fg.farmerId,
-                        "amount" to fg.productSubtotal,
-                        "createdAt" to FieldValue.serverTimestamp()
-                    )
-                ).await()
                 emitSafeNotification(
                     recipientId = fg.farmerId,
                     category = "SETTLEMENT",
-                    title = "Admin Approved Payout Split",
-                    body = "Administration approved Order #${payment.orderId.take(8)}. Your produce share of ₹${fg.productSubtotal} has been released$farmerBankTag."
+                    title = "Settlement ${transferOutcome.transferStatus.labelEn}",
+                    body = "Admin approved Order #${request.orderId.take(8)}. Your 100% produce earnings (₹${fg.productSubtotal}) status: ${transferOutcome.transferStatus.labelEn}."
                 )
 
-                // Share 2: Delivery Partner (delivery allocation)
-                deliveryTotalSplit += fg.deliveryAllocation
-                val linkedAssignment = assignByGroup[fg.id]
-                val partnerId = linkedAssignment?.assignedPartnerId?.takeIf { it.isNotBlank() } ?: "DELIVERY_POOL"
-                val partnerUser = if (partnerId != "DELIVERY_POOL") {
-                    runCatching {
-                        db.collection("users").document(partnerId).get().await()
-                            .toObject(UserAccount::class.java)
-                    }.getOrNull()
-                } else null
-                val partnerBankTag = if (partnerUser?.hasBankDetails == true) {
-                    " -> ${partnerUser.bankName} ${partnerUser.maskedBankAccount} (${partnerUser.bankIfscCode})"
-                } else ""
-                if (partnerId != "DELIVERY_POOL" && partnerUser?.hasBankDetails == true) {
-                    splitInstructions += SplitRecipientInstruction(
-                        recipientId = partnerId,
-                        recipientRole = UserRole.DELIVERY_PARTNER.apiValue,
-                        amountInPaise = (fg.deliveryAllocation * 100).toLong(),
-                        accountHolderName = partnerUser.bankAccountHolderName.orEmpty(),
-                        bankIfscCode = partnerUser.bankIfscCode.orEmpty(),
-                        maskedAccount = partnerUser.maskedBankAccount,
-                        upiId = partnerUser.bankUpiId
-                    )
-                }
-
-                val existingPartnerSettle = existingSettles.firstOrNull {
+                // 2. Delivery Partner allocation (100% delivery charge — zero platform fee deduction)
+                val partnerId = assignByGroup[fg.id]?.assignedPartnerId?.takeIf { it.isNotBlank() } ?: "DELIVERY_POOL"
+                val driverAlready = existingSettles.any {
                     it.groupId == fg.id && it.recipientRole == UserRole.DELIVERY_PARTNER.apiValue
                 }
-                val partnerNote = if (partnerId != "DELIVERY_POOL") {
-                    "Admin-approved split payout (Delivery share) for ${fg.totalKg} kg$partnerBankTag".take(200)
-                } else {
-                    "Admin-approved delivery share — awaiting partner assignment"
-                }
-                if (existingPartnerSettle != null) {
-                    db.collection("settlements").document(existingPartnerSettle.id).update(
-                        mapOf(
-                            "status" to "COMPLETED",
-                            "referenceNote" to partnerNote,
-                            "updatedAt" to FieldValue.serverTimestamp()
-                        )
-                    ).await()
-                } else {
-                    db.collection("settlements").document().set(
-                        mapOf(
-                            "orderId" to payment.orderId,
-                            "groupId" to fg.id,
-                            "recipientId" to partnerId,
-                            "recipientRole" to UserRole.DELIVERY_PARTNER.apiValue,
-                            "amount" to fg.deliveryAllocation,
-                            "status" to if (partnerId != "DELIVERY_POOL") "COMPLETED" else "PENDING",
-                            "referenceNote" to partnerNote,
-                            "createdAt" to FieldValue.serverTimestamp(),
-                            "updatedAt" to FieldValue.serverTimestamp()
-                        )
-                    ).await()
-                }
-                db.collection("ledgerEntries").document().set(
-                    mapOf(
-                        "orderId" to payment.orderId,
+                if (!driverAlready) {
+                    val dSettle = mutableMapOf<String, Any>(
+                        "orderId" to request.orderId,
                         "groupId" to fg.id,
-                        "entryType" to "DELIVERY_ALLOCATION",
-                        "payerId" to payment.customerId,
-                        "beneficiaryId" to partnerId,
+                        "recipientId" to partnerId,
+                        "recipientRole" to UserRole.DELIVERY_PARTNER.apiValue,
                         "amount" to fg.deliveryAllocation,
-                        "createdAt" to FieldValue.serverTimestamp()
+                        "status" to transferOutcome.transferStatus.name,
+                        "decisionReason" to cleanReason,
+                        "referenceNote" to "100% delivery earnings (${fg.totalKg} kg) — ${transferOutcome.transferStatus.labelEn}".take(200),
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
                     )
-                ).await()
+                    if (!transferOutcome.gatewayTransferId.isNullOrBlank()) {
+                        dSettle["gatewayTransferId"] = transferOutcome.gatewayTransferId.take(128)
+                    }
+                    db.collection("settlements").document().set(dSettle).await()
+
+                    db.collection("ledgerEntries").document().set(
+                        mapOf(
+                            "orderId" to request.orderId,
+                            "groupId" to fg.id,
+                            "entryType" to "DELIVERY_ALLOCATION",
+                            "payerId" to order.customerId,
+                            "beneficiaryId" to partnerId,
+                            "amount" to fg.deliveryAllocation,
+                            "createdAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
                 if (partnerId != "DELIVERY_POOL") {
                     emitSafeNotification(
                         recipientId = partnerId,
                         category = "SETTLEMENT",
-                        title = "Admin Approved Delivery Payout",
-                        body = "Administration approved Order #${payment.orderId.take(8)}. Your delivery share of ₹${fg.deliveryAllocation} has been released$partnerBankTag."
+                        title = "Delivery Payout ${transferOutcome.transferStatus.labelEn}",
+                        body = "Admin approved Order #${request.orderId.take(8)}. Your 100% delivery share (₹${fg.deliveryAllocation}) status: ${transferOutcome.transferStatus.labelEn}."
                     )
                 }
             }
 
-            // Trigger server-side RazorpayX / Route split disbursement when backend is configured
-            val gatewayDisburseOutcome = paymentGateway.disburseEscrowSplitPayout(
-                vayalxOrderId = payment.orderId,
-                paymentId = payment.id,
-                gatewayOrderId = payment.gatewayOrderId,
-                adminEmail = adminEmail,
-                recipients = splitInstructions
-            )
-
-            emitSafeNotification(
-                recipientId = payment.customerId,
-                category = "PAYMENT",
-                title = "Payment Approved by Administration",
-                body = "Your payment of ₹${payment.amount} for Order #${payment.orderId.take(8)} was verified and split to Farmer & Delivery Partner."
-            )
+            // 3. VAYALX Platform Revenue ledger entry (1%–3% paid by customer on top, never deducted from farmer/driver)
+            if (freshReq.platformFeeAmount > 0.0) {
+                db.collection("ledgerEntries").document().set(
+                    mapOf(
+                        "orderId" to request.orderId,
+                        "groupId" to "platform_${request.orderId.take(24)}",
+                        "entryType" to "PLATFORM_FEE",
+                        "payerId" to order.customerId,
+                        "beneficiaryId" to "VAYALX_PLATFORM",
+                        "amount" to freshReq.platformFeeAmount,
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
 
             writeAuditLog(
                 actorId = adminUid,
                 actorEmail = adminEmail,
-                action = "APPROVE_ESCROW_SPLIT",
-                targetCollection = "payments",
-                targetId = payment.id,
-                summary = "Approved ₹${payment.amount} for Order #${payment.orderId.take(8)} -> Split: Farmer ₹$farmerTotalSplit + Delivery ₹$deliveryTotalSplit (${gatewayDisburseOutcome.gatewayTransferId ?: "Ledger"})".take(400)
+                action = "APPROVE_CONTROLLED_SETTLEMENT",
+                targetCollection = "settlementRequests",
+                targetId = request.orderId,
+                summary = "Approved Order #${request.orderId.take(8)} (Farmer ₹${freshReq.farmerAllocation}, Driver ₹${freshReq.deliveryAllocation}, Platform ₹${freshReq.platformFeeAmount}) -> ${transferOutcome.transferStatus.name}. Reason: $cleanReason".take(400)
+            )
+            Result.success("Settlement approved -> ${transferOutcome.transferStatus.labelEn}. ${transferOutcome.note}")
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Administrator rejects a settlement review request with a mandatory recorded reason.
+     */
+    suspend fun adminRejectSettlementRelease(
+        adminEmail: String,
+        request: SettlementReviewRequest,
+        reason: String
+    ): Result<Unit> {
+        val adminUid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
+        val path = "settlementRequests/${request.orderId}"
+        return try {
+            val reasonErr = SettlementPolicyEngine.validateAdminDecisionReason(reason)
+            if (reasonErr != null) return Result.failure(IllegalArgumentException(reasonErr))
+            val cleanReason = reason.trim()
+
+            require(!request.parsedSettlementStatus.isAlreadyApprovedOrDisbursing) {
+                "Cannot reject a settlement that is already ${request.parsedSettlementStatus.labelEn}."
+            }
+
+            db.collection("settlementRequests").document(request.orderId).update(
+                mapOf(
+                    "settlementStatus" to SettlementStatus.REVERSED.name,
+                    "transferStatus" to SettlementStatus.REVERSED.name,
+                    "reviewedByAdminEmail" to adminEmail,
+                    "decisionReason" to cleanReason,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            runCatching {
+                db.collection("orders").document(request.orderId).update(
+                    mapOf(
+                        "settlementStatus" to SettlementStatus.REVERSED.name,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            writeAuditLog(
+                actorId = adminUid,
+                actorEmail = adminEmail,
+                action = "REJECT_SETTLEMENT",
+                targetCollection = "settlementRequests",
+                targetId = request.orderId,
+                summary = "Rejected settlement for Order #${request.orderId.take(8)}. Reason: $cleanReason".take(400)
             )
             Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Syncs provider webhook transfer status (TRANSFER_INITIATED / TRANSFER_PENDING -> SETTLED / FAILED / REVERSED).
+     */
+    suspend fun adminSyncSettlementTransferStatus(
+        adminEmail: String,
+        request: SettlementReviewRequest
+    ): Result<String> {
+        val adminUid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
+        val path = "settlementRequests/${request.orderId}"
+        return try {
+            val outcome = paymentGateway.fetchRouteTransferStatus(request.gatewayTransferId)
+            if (outcome.transferStatus != request.parsedTransferStatus &&
+                SettlementPolicyEngine.canTransitionSettlement(request.parsedSettlementStatus, outcome.transferStatus)
+            ) {
+                db.collection("settlementRequests").document(request.orderId).update(
+                    mapOf(
+                        "settlementStatus" to outcome.transferStatus.name,
+                        "transferStatus" to outcome.transferStatus.name,
+                        "providerNote" to outcome.note.take(350),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+                runCatching {
+                    db.collection("orders").document(request.orderId).update(
+                        mapOf(
+                            "settlementStatus" to outcome.transferStatus.name,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
+                val settles = db.collection("settlements")
+                    .whereEqualTo("orderId", request.orderId)
+                    .get()
+                    .await()
+                    .toObjects(SettlementRecord::class.java)
+                settles.forEach { st ->
+                    runCatching {
+                        db.collection("settlements").document(st.id).update(
+                            mapOf(
+                                "status" to outcome.transferStatus.name,
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        ).await()
+                    }
+                }
+                writeAuditLog(
+                    actorId = adminUid,
+                    actorEmail = adminEmail,
+                    action = "SYNC_TRANSFER_WEBHOOK",
+                    targetCollection = "settlementRequests",
+                    targetId = request.orderId,
+                    summary = "Synced Order #${request.orderId.take(8)} transfer status -> ${outcome.transferStatus.name}"
+                )
+            }
+            Result.success(outcome.note)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -1805,7 +2463,7 @@ class VayalxRepository(
             db.collection("payments").document(payment.id).update(
                 mapOf(
                     "status" to PaymentStatus.FAILED.name,
-                    "verificationNote" to "Rejected by Admin ($adminEmail) — funds not released",
+                    "verificationNote" to "Marked Failed by Admin ($adminEmail) — gateway payment unconfirmed",
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
@@ -1814,6 +2472,16 @@ class VayalxRepository(
                 orderRef.update(
                     mapOf(
                         "paymentStatus" to PaymentStatus.FAILED.name,
+                        "settlementStatus" to SettlementStatus.NOT_ELIGIBLE.name,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            runCatching {
+                db.collection("settlementRequests").document(payment.orderId).update(
+                    mapOf(
+                        "paymentStatus" to PaymentStatus.FAILED.name,
+                        "settlementStatus" to SettlementStatus.NOT_ELIGIBLE.name,
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 ).await()
@@ -1821,10 +2489,10 @@ class VayalxRepository(
             writeAuditLog(
                 actorId = adminUid,
                 actorEmail = adminEmail,
-                action = "REJECT_ESCROW_PAYMENT",
+                action = "MARK_PAYMENT_FAILED",
                 targetCollection = "payments",
                 targetId = payment.id,
-                summary = "Rejected payment ₹${payment.amount} for Order #${payment.orderId.take(8)}"
+                summary = "Marked UPI payment ₹${payment.amount} for Order #${payment.orderId.take(8)} FAILED"
             )
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -1861,40 +2529,70 @@ class VayalxRepository(
         }
     }
 
-    suspend fun adminSettlePayout(adminEmail: String, settlement: SettlementRecord): Result<Unit> {
-        val adminUid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
-        val path = "settlements/${settlement.id}"
-        return try {
-            db.collection("settlements").document(settlement.id).update(
-                mapOf(
-                    "status" to "COMPLETED",
-                    "referenceNote" to "Settled by admin",
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
-            emitSafeNotification(
-                recipientId = settlement.recipientId,
-                category = "SETTLEMENT",
-                title = "Settlement Completed",
-                body = "Your settlement of ₹${settlement.amount} has been marked completed."
-            )
-            writeAuditLog(adminUid, adminEmail, "COMPLETE_SETTLEMENT", "settlements", settlement.id, "Completed ₹${settlement.amount} payout to ${settlement.recipientRole}")
-            Result.success(Unit)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.UPDATE, path)
-            Result.failure(e)
-        }
-    }
-
     suspend fun adminProcessRefund(adminEmail: String, refund: RefundRecord, newStatus: String): Result<Unit> {
         val adminUid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
         val path = "refunds/${refund.id}"
         return try {
-            db.collection("refunds").document(refund.id).update(
-                mapOf("status" to newStatus, "updatedAt" to FieldValue.serverTimestamp())
-            ).await()
+            val updates = mutableMapOf<String, Any>(
+                "status" to newStatus,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (newStatus == "APPROVED") {
+                val payment = db.collection("payments")
+                    .whereEqualTo("orderId", refund.orderId)
+                    .get()
+                    .await()
+                    .toObjects(PaymentRecord::class.java)
+                    .firstOrNull()
+                val gwOutcome = paymentGateway.initiateUpiRefund(
+                    vayalxOrderId = refund.orderId,
+                    paymentId = payment?.id ?: refund.paymentId,
+                    gatewayPaymentId = payment?.gatewayPaymentId,
+                    amountInr = refund.amount,
+                    reason = refund.reason
+                )
+                if (!gwOutcome.gatewayRefundId.isNullOrBlank()) {
+                    updates["gatewayRefundId"] = gwOutcome.gatewayRefundId.take(128)
+                }
+            }
+            db.collection("refunds").document(refund.id).update(updates).await()
+
+            val mappedRefundStatus = when (newStatus) {
+                "APPROVED" -> "REFUND_APPROVED"
+                "PROCESSED" -> "REFUND_PROCESSED"
+                "REJECTED" -> "NONE"
+                else -> "REFUND_REQUESTED"
+            }
+            runCatching {
+                db.collection("settlementRequests").document(refund.orderId).update(
+                    mapOf(
+                        "refundDisputeStatus" to mappedRefundStatus,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            if (newStatus == "PROCESSED") {
+                runCatching {
+                    db.collection("orders").document(refund.orderId).update(
+                        mapOf(
+                            "paymentStatus" to PaymentStatus.REFUNDED.name,
+                            "settlementStatus" to SettlementStatus.REVERSED.name,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
+                db.collection("ledgerEntries").document().set(
+                    mapOf(
+                        "orderId" to refund.orderId,
+                        "groupId" to "refund_${refund.id.take(24)}",
+                        "entryType" to "REFUND",
+                        "payerId" to "VAYALX_PLATFORM",
+                        "beneficiaryId" to refund.customerId,
+                        "amount" to refund.amount,
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
             writeAuditLog(adminUid, adminEmail, "UPDATE_REFUND", "refunds", refund.id, "Refund ${refund.id} marked $newStatus")
             Result.success(Unit)
         } catch (e: CancellationException) {
