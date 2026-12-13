@@ -3,50 +3,50 @@ package com.example.ui.theme
 import androidx.compose.ui.graphics.Color
 
 // =========================================================================
-// SWIGGY EDITORIAL WHITE THEME (Strict Monochrome White & Black — Zero Color Cast)
+// VAYALX HARVEST LIGHT THEME (Crisp Warm Canvas + Deep Harvest Emerald)
 // =========================================================================
 val PureWhite = Color(0xFFFFFFFF)
-val WhiteCanvas = Color(0xFFF5F5F7)        // Soft editorial canvas so pure white Swiggy cards pop cleanly
+val WhiteCanvas = Color(0xFFF6F8F6)        // Soft organic warm-sage canvas so cards pop cleanly
 val WhiteSurface = Color(0xFFFFFFFF)       // Elevated pure white card surface
-val WhiteSurfaceMuted = Color(0xFFEFEFF2)  // Pill search bars, category wells, subtle tags
-val WhiteSurfaceHigh = Color(0xFFE5E5EA)   // Pressed/highlighted pill fill
-val WhiteBorder = Color(0xFFE4E4E7)        // Razor-thin hairline divider & card stroke
-val WhiteInk = Color(0xFF0A0A0A)           // Deep carbon black primary ink
-val WhiteInkSecondary = Color(0xFF5E5E66)  // Crisp graphite secondary copy
-val WhiteAccent = Color(0xFF0A0A0A)        // High-contrast inverted monochrome CTA
-val WhiteAccentContainer = Color(0xFFEAEAEF)
+val WhiteSurfaceMuted = Color(0xFFEEF2EE)  // Pill search bars, category wells, subtle tags
+val WhiteSurfaceHigh = Color(0xFFE2E8E2)   // Pressed/highlighted pill fill
+val WhiteBorder = Color(0xFFDDE3DD)        // Clean hairline divider & card stroke
+val WhiteInk = Color(0xFF111814)           // Deep forest-charcoal primary ink
+val WhiteInkSecondary = Color(0xFF526058)  // Crisp slate-sage secondary copy
+val WhiteAccent = Color(0xFF166534)        // Rich Harvest Emerald primary CTA
+val WhiteAccentContainer = Color(0xFFDCFCE7)
 
 // =========================================================================
-// SWIGGY EDITORIAL BLACK THEME (Strict Pure OLED Black & White — Zero Color Cast)
+// VAYALX HARVEST DARK THEME (Deep Obsidian-Forest + Vibrant Leaf Emerald)
 // =========================================================================
-val PureBlack = Color(0xFF000000)
-val BlackCanvas = Color(0xFF000000)        // True OLED pure black canvas
-val BlackSurface = Color(0xFF121214)       // Elevated charcoal-black card surface
-val BlackSurfaceMuted = Color(0xFF1C1C1F)  // Pill search bars, category wells
-val BlackSurfaceHigh = Color(0xFF28282C)   // Pressed/highlighted pill fill
-val BlackBorder = Color(0xFF2A2A2E)        // Hairline dark border
-val BlackInk = Color(0xFFFFFFFF)           // Crisp pure white primary ink
-val BlackInkSecondary = Color(0xFFA0A0A8)  // Soft silver secondary copy
-val BlackAccent = Color(0xFFFFFFFF)        // High-contrast inverted white CTA
-val BlackAccentContainer = Color(0xFF222226)
+val PureBlack = Color(0xFF0A0D0B)
+val BlackCanvas = Color(0xFF0A0D0B)        // Deep obsidian-forest canvas
+val BlackSurface = Color(0xFF131815)       // Elevated dark card surface
+val BlackSurfaceMuted = Color(0xFF1C231F)  // Pill search bars, category wells
+val BlackSurfaceHigh = Color(0xFF26302A)   // Pressed/highlighted pill fill
+val BlackBorder = Color(0xFF2A352E)        // Hairline dark border
+val BlackInk = Color(0xFFF3F6F4)           // Crisp off-white primary ink
+val BlackInkSecondary = Color(0xFFA3B0A8)  // Soft sage-silver secondary copy
+val BlackAccent = Color(0xFF22C55E)        // Vibrant Leaf Emerald CTA
+val BlackAccentContainer = Color(0xFF14532D)
 
 // =========================================================================
-// MONOCHROME SEMANTIC TOKENS (Strict Black & White Contrast)
+// SEMANTIC STATUS TOKENS (High-Contrast Emerald / Amber / Crimson / Sky)
 // =========================================================================
-val LightVerifiedBg = Color(0xFF0A0A0A)
-val LightVerifiedFg = Color(0xFFFFFFFF)
-val LightPendingBg = Color(0xFFEFEFF2)
-val LightPendingFg = Color(0xFF1C1C1E)
-val LightErrorBg = Color(0xFF18181B)
-val LightErrorFg = Color(0xFFFFFFFF)
-val LightInfoBg = Color(0xFFF0F0F3)
-val LightInfoFg = Color(0xFF121214)
+val LightVerifiedBg = Color(0xFFDCFCE7)
+val LightVerifiedFg = Color(0xFF166534)
+val LightPendingBg = Color(0xFFFEF3C7)
+val LightPendingFg = Color(0xFF92400E)
+val LightErrorBg = Color(0xFFFEE2E2)
+val LightErrorFg = Color(0xFF991B1B)
+val LightInfoBg = Color(0xFFDBEAFE)
+val LightInfoFg = Color(0xFF1E40AF)
 
-val DarkVerifiedBg = Color(0xFFFFFFFF)
-val DarkVerifiedFg = Color(0xFF0A0A0A)
-val DarkPendingBg = Color(0xFF1E1E22)
-val DarkPendingFg = Color(0xFFE8E8ED)
-val DarkErrorBg = Color(0xFF242429)
-val DarkErrorFg = Color(0xFFFFFFFF)
-val DarkInfoBg = Color(0xFF1A1A1E)
-val DarkInfoFg = Color(0xFFF2F2F7)
+val DarkVerifiedBg = Color(0xFF14532D)
+val DarkVerifiedFg = Color(0xFF86EFAC)
+val DarkPendingBg = Color(0xFF451A03)
+val DarkPendingFg = Color(0xFFFCD34D)
+val DarkErrorBg = Color(0xFF450A0A)
+val DarkErrorFg = Color(0xFFFCA5A5)
+val DarkInfoBg = Color(0xFF172554)
+val DarkInfoFg = Color(0xFF93C5FD)
