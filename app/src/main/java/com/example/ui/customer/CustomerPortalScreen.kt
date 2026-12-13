@@ -26,19 +26,32 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.ReceiptLong
+import androidx.compose.material.icons.filled.ShoppingCart
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Eco
+import androidx.compose.material.icons.outlined.Grain
+import androidx.compose.material.icons.outlined.Grass
+import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Inventory2
+import androidx.compose.material.icons.outlined.LocalFireDepartment
 import androidx.compose.material.icons.outlined.LocationOn
+import androidx.compose.material.icons.outlined.Map
 import androidx.compose.material.icons.outlined.Notifications
+import androidx.compose.material.icons.outlined.Park
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.ReceiptLong
 import androidx.compose.material.icons.outlined.Remove
 import androidx.compose.material.icons.outlined.ShoppingCart
+import androidx.compose.material.icons.outlined.Spa
 import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material.icons.outlined.Storefront
 import androidx.compose.material.icons.outlined.Verified
@@ -47,12 +60,9 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
@@ -60,42 +70,53 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.firebase.UiState
-import com.example.data.local.PhotoEncoder
+import com.example.data.remote.TrackingFormatters
 import com.example.domain.engine.DeliveryPricingEngine
 import com.example.domain.engine.QuantityValidationResult
 import com.example.domain.model.DeliveryAssignment
+import com.example.domain.model.DeliveryStatus
 import com.example.domain.model.FarmerOrderGroup
 import com.example.domain.model.FarmerProfile
+import com.example.domain.model.GeoPointCoord
 import com.example.domain.model.NotificationItem
 import com.example.domain.model.OrderRecord
+import com.example.ui.payment.VayalxPaymentGatewayDialog
 import com.example.domain.model.OrderStatus
 import com.example.domain.model.Product
 import com.example.domain.model.ProductCategory
 import com.example.domain.model.ReviewRecord
 import com.example.domain.model.UserAccount
 import com.example.ui.components.BadgeTone
+import com.example.ui.components.SwiggyBottomNavBar
+import com.example.ui.components.SwiggyCategoryBubbleItem
+import com.example.ui.components.SwiggyCategoryBubbleStrip
+import com.example.ui.components.SwiggyDashedDivider
+import com.example.ui.components.SwiggyDirectionalTabHost
+import com.example.ui.components.SwiggyEditorialHeroBanner
+import com.example.ui.components.SwiggyEntranceReveal
+import com.example.ui.components.SwiggyFloatingCartBar
+import com.example.ui.components.SwiggyNavDestination
+import com.example.ui.components.SwiggyOrderProgressRail
+import com.example.ui.components.SwiggyPortalHeader
+import com.example.ui.components.SwiggySearchBarPill
 import com.example.ui.components.VayalxAccountActionSection
 import com.example.ui.components.VayalxAsyncPhoto
 import com.example.ui.components.VayalxCard
@@ -103,29 +124,33 @@ import com.example.ui.components.VayalxDivider
 import com.example.ui.components.VayalxEmptyState
 import com.example.ui.components.VayalxErrorState
 import com.example.ui.components.VayalxKeyValueRow
-import com.example.ui.components.VayalxLanguageToggle
 import com.example.ui.components.VayalxLoadingState
-import com.example.ui.components.VayalxPortalTopBarTitle
 import com.example.ui.components.VayalxPrimaryButton
 import com.example.ui.components.VayalxSecondaryButton
-import com.example.ui.components.VayalxSectionHeader
 import com.example.ui.components.VayalxStatusBadge
 import com.example.ui.components.VayalxTextField
 import com.example.ui.components.VayalxThemeSelectorCard
 import com.example.ui.components.ZeptoCustomerProductCard
 import com.example.ui.components.formatInr
+import com.example.ui.components.swiggyPressScale
 import com.example.ui.farmer.ComplaintSubmissionDialog
 import com.example.ui.farmer.NotificationsDialog
 import com.example.ui.i18n.AppLanguage
 import com.example.ui.i18n.vayalxStrings
 import com.example.ui.theme.LocalVayalxColors
 import com.example.ui.theme.VayalxAppThemeMode
+import com.example.ui.tracking.ConfirmLocationPinDialog
+import com.example.ui.tracking.LiveDeliveryTrackingDialog
 
-private enum class CustomerTab(val label: String, val icon: ImageVector) {
-    MARKET("Market", Icons.Outlined.Storefront),
-    CART("Cart", Icons.Outlined.ShoppingCart),
-    ORDERS("Orders", Icons.Outlined.ReceiptLong),
-    PROFILE("Profile", Icons.Outlined.Person)
+private enum class CustomerTab(
+    val label: String,
+    val selectedIcon: ImageVector,
+    val unselectedIcon: ImageVector
+) {
+    MARKET("Market", Icons.Filled.Storefront, Icons.Outlined.Storefront),
+    CART("Cart", Icons.Filled.ShoppingCart, Icons.Outlined.ShoppingCart),
+    ORDERS("Orders", Icons.Filled.ReceiptLong, Icons.Outlined.ReceiptLong),
+    PROFILE("Profile", Icons.Filled.Person, Icons.Outlined.Person)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -152,6 +177,7 @@ fun CustomerPortalScreen(
     var selectedTab by remember { mutableIntStateOf(0) }
     var inspectedProduct by remember { mutableStateOf<Product?>(null) }
     var showNotifications by remember { mutableStateOf(false) }
+    var trackedDelivery by remember { mutableStateOf<DeliveryAssignment?>(null) }
 
     BackHandler(enabled = selectedTab != 0) {
         selectedTab = 0
@@ -167,58 +193,50 @@ fun CustomerPortalScreen(
 
     val unreadCount = remember(notifications) { notifications.count { !it.read } }
     val cartBadgeCount = remember(cartItems) { cartItems.sumOf { it.quantityKg } }
+    val floatingCartTotal = remember(cartItems) {
+        if (cartItems.isEmpty()) 0.0
+        else runCatching { DeliveryPricingEngine.calculateCheckoutSnapshot(cartItems).grandTotal }
+            .getOrElse { cartItems.sumOf { it.pricePerKg * it.quantityKg } }
+    }
     val tabs = CustomerTab.entries
+    val navDestinations = remember(cartBadgeCount) {
+        tabs.map { tab ->
+            SwiggyNavDestination(
+                label = tab.label,
+                selectedIcon = tab.selectedIcon,
+                unselectedIcon = tab.unselectedIcon,
+                testTag = "customer_tab_${tab.name.lowercase()}",
+                badgeCount = if (tab == CustomerTab.CART) cartBadgeCount else 0,
+                badgeTestTag = if (tab == CustomerTab.CART) "customer_cart_badge" else null
+            )
+        }
+    }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val useRail = maxWidth >= 680.dp
         Scaffold(
+            containerColor = MaterialTheme.colorScheme.background,
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
             snackbarHost = { SnackbarHost(snackbarHostState) },
             topBar = {
-                TopAppBar(
-                    title = {
-                        VayalxPortalTopBarTitle(
-                            displayName = account.fullName.ifBlank { strings.customer }
-                        )
-                    },
-                    actions = {
-                        VayalxLanguageToggle(currentLanguage = language, onToggle = onLanguageChange)
-                        IconButton(onClick = { showNotifications = true }) {
-                            BadgedBox(badge = { if (unreadCount > 0) Badge { Text("$unreadCount") } }) {
-                                Icon(Icons.Outlined.Notifications, contentDescription = strings.notificationsTitle)
-                            }
-                        }
-                    },
-                    colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background)
+                SwiggyPortalHeader(
+                    title = account.district.ifBlank { "Tamil Nadu" },
+                    subtitle = account.fullName.ifBlank { strings.customer },
+                    language = language,
+                    onLanguageChange = onLanguageChange,
+                    showLocationIcon = true,
+                    unreadNotifications = unreadCount,
+                    onNotificationsClick = { showNotifications = true },
+                    notificationsTestTag = "customer_notifications_button"
                 )
             },
             bottomBar = {
                 if (!useRail) {
-                    NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
-                        tabs.forEachIndexed { idx, tab ->
-                            NavigationBarItem(
-                                selected = selectedTab == idx,
-                                onClick = { selectedTab = idx },
-                                icon = {
-                                    if (tab == CustomerTab.CART && cartBadgeCount > 0) {
-                                        BadgedBox(badge = { Badge(modifier = Modifier.testTag("customer_cart_badge")) { Text("$cartBadgeCount") } }) {
-                                            Icon(tab.icon, contentDescription = tab.label)
-                                        }
-                                    } else {
-                                        Icon(tab.icon, contentDescription = tab.label)
-                                    }
-                                },
-                                label = {
-                                    Text(
-                                        text = tab.label,
-                                        maxLines = 1,
-                                        softWrap = false,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                },
-                                modifier = Modifier.testTag("customer_tab_${tab.name.lowercase()}")
-                            )
-                        }
-                    }
+                    SwiggyBottomNavBar(
+                        destinations = navDestinations,
+                        selectedIndex = selectedTab,
+                        onSelect = { selectedTab = it }
+                    )
                 }
             }
         ) { innerPadding ->
@@ -226,16 +244,17 @@ fun CustomerPortalScreen(
                 if (useRail) {
                     NavigationRail(containerColor = MaterialTheme.colorScheme.surface) {
                         tabs.forEachIndexed { idx, tab ->
+                            val selected = selectedTab == idx
                             NavigationRailItem(
-                                selected = selectedTab == idx,
+                                selected = selected,
                                 onClick = { selectedTab = idx },
                                 icon = {
                                     if (tab == CustomerTab.CART && cartBadgeCount > 0) {
                                         BadgedBox(badge = { Badge(modifier = Modifier.testTag("customer_cart_badge")) { Text("$cartBadgeCount") } }) {
-                                            Icon(tab.icon, contentDescription = tab.label)
+                                            Icon(if (selected) tab.selectedIcon else tab.unselectedIcon, contentDescription = tab.label)
                                         }
                                     } else {
-                                        Icon(tab.icon, contentDescription = tab.label)
+                                        Icon(if (selected) tab.selectedIcon else tab.unselectedIcon, contentDescription = tab.label)
                                     }
                                 },
                                 label = { Text(tab.label) },
@@ -245,79 +264,97 @@ fun CustomerPortalScreen(
                     }
                 }
                 Box(modifier = Modifier.weight(1f).fillMaxSize()) {
-                    when (tabs[selectedTab]) {
-                        CustomerTab.MARKET -> {
-                            val productsState by viewModel.productsState.collectAsStateWithLifecycle()
-                            val farmers by viewModel.farmersState.collectAsStateWithLifecycle()
-                            val cartQtyMap = remember(cartItems) {
-                                cartItems.associate { it.productId.ifBlank { it.id } to it.quantityKg }
-                            }
-                            CustomerMarketplaceTab(
-                                customerDistrict = account.district,
-                                productsState = productsState,
-                                farmers = farmers,
-                                cartQtyMap = cartQtyMap,
-                                onInspectProduct = { inspectedProduct = it },
-                                onIncrementProduct = { prod -> viewModel.incrementProduct(prod) },
-                                onDecrementProduct = { prod -> viewModel.decrementProduct(prod) }
-                            )
-                        }
-
-                        CustomerTab.CART -> {
-                            val snapshot by viewModel.checkoutSnapshot.collectAsStateWithLifecycle()
-                            val savedAddress by viewModel.savedAddress.collectAsStateWithLifecycle()
-                            val busy by viewModel.busy.collectAsStateWithLifecycle()
-                            CustomerCartCheckoutTab(
-                                account = account,
-                                viewModel = viewModel,
-                                cartItems = cartItems,
-                                cartError = cartError,
-                                snapshot = snapshot,
-                                lastOrderConfirmation = lastOrderConfirmation,
-                                savedAddressText = savedAddress?.primaryValue ?: "",
-                                busy = busy,
-                                onBrowseMarket = {
-                                    viewModel.dismissOrderConfirmation()
-                                    selectedTab = CustomerTab.MARKET.ordinal
-                                },
-                                onTrackOrders = {
-                                    viewModel.dismissOrderConfirmation()
-                                    selectedTab = CustomerTab.ORDERS.ordinal
+                    SwiggyDirectionalTabHost(
+                        targetState = tabs[selectedTab],
+                        indexOf = { it.ordinal },
+                        modifier = Modifier.fillMaxSize()
+                    ) { activeTab ->
+                        when (activeTab) {
+                            CustomerTab.MARKET -> {
+                                val productsState by viewModel.productsState.collectAsStateWithLifecycle()
+                                val farmers by viewModel.farmersState.collectAsStateWithLifecycle()
+                                val cartQtyMap = remember(cartItems) {
+                                    cartItems.associate { it.productId.ifBlank { it.id } to it.quantityKg }
                                 }
-                            )
-                        }
+                                CustomerMarketplaceTab(
+                                    customerDistrict = account.district,
+                                    productsState = productsState,
+                                    farmers = farmers,
+                                    cartQtyMap = cartQtyMap,
+                                    hasFloatingCartBar = cartBadgeCount > 0,
+                                    onInspectProduct = { inspectedProduct = it },
+                                    onIncrementProduct = { prod -> viewModel.incrementProduct(prod) },
+                                    onDecrementProduct = { prod -> viewModel.decrementProduct(prod) }
+                                )
+                            }
 
-                        CustomerTab.ORDERS -> {
-                            val ordersState by viewModel.ordersState.collectAsStateWithLifecycle()
-                            val orderGroups by viewModel.orderGroups.collectAsStateWithLifecycle()
-                            val deliveries by viewModel.deliveries.collectAsStateWithLifecycle()
-                            CustomerOrdersTab(
-                                ordersState = ordersState,
-                                orderGroups = orderGroups,
-                                deliveries = deliveries,
-                                onCancelOrder = { order, reason -> viewModel.cancelOrder(order, reason) },
-                                onRequestRefund = { order, reason -> viewModel.requestRefund(order, reason) }
-                            )
-                        }
+                            CustomerTab.CART -> {
+                                val snapshot by viewModel.checkoutSnapshot.collectAsStateWithLifecycle()
+                                val savedAddress by viewModel.savedAddress.collectAsStateWithLifecycle()
+                                val busy by viewModel.busy.collectAsStateWithLifecycle()
+                                CustomerCartCheckoutTab(
+                                    account = account,
+                                    viewModel = viewModel,
+                                    cartItems = cartItems,
+                                    cartError = cartError,
+                                    snapshot = snapshot,
+                                    lastOrderConfirmation = lastOrderConfirmation,
+                                    savedAddressText = savedAddress?.primaryValue ?: "",
+                                    busy = busy,
+                                    onBrowseMarket = {
+                                        viewModel.dismissOrderConfirmation()
+                                        selectedTab = CustomerTab.MARKET.ordinal
+                                    },
+                                    onTrackOrders = {
+                                        viewModel.dismissOrderConfirmation()
+                                        selectedTab = CustomerTab.ORDERS.ordinal
+                                    }
+                                )
+                            }
 
-                        CustomerTab.PROFILE -> {
-                            val savedAddress by viewModel.savedAddress.collectAsStateWithLifecycle()
-                            CustomerProfileTab(
-                                account = account,
-                                savedAddress = savedAddress?.primaryValue ?: "",
-                                savedLandmark = savedAddress?.secondaryValue ?: "",
-                                themeMode = themeMode,
-                                onThemeChange = onThemeChange,
-                                deleteMyDataBusy = deleteMyDataBusy,
-                                onDeleteMyData = onDeleteMyData,
-                                onSave = { name, phone, dist, addr, lm ->
-                                    viewModel.saveCustomerProfile(name, phone, dist, addr, lm)
-                                },
-                                onSubmitComplaint = { s, d -> viewModel.submitComplaint(s, d) },
-                                onSignOut = onSignOut
-                            )
+                            CustomerTab.ORDERS -> {
+                                val ordersState by viewModel.ordersState.collectAsStateWithLifecycle()
+                                val orderGroups by viewModel.orderGroups.collectAsStateWithLifecycle()
+                                val deliveries by viewModel.deliveries.collectAsStateWithLifecycle()
+                                CustomerOrdersTab(
+                                    ordersState = ordersState,
+                                    orderGroups = orderGroups,
+                                    deliveries = deliveries,
+                                    onOpenLiveTracking = { assignment -> trackedDelivery = assignment },
+                                    onCancelOrder = { order, reason -> viewModel.cancelOrder(order, reason) },
+                                    onRequestRefund = { order, reason -> viewModel.requestRefund(order, reason) }
+                                )
+                            }
+
+                            CustomerTab.PROFILE -> {
+                                val savedAddress by viewModel.savedAddress.collectAsStateWithLifecycle()
+                                CustomerProfileTab(
+                                    account = account,
+                                    savedAddress = savedAddress?.primaryValue ?: "",
+                                    savedLandmark = savedAddress?.secondaryValue ?: "",
+                                    themeMode = themeMode,
+                                    onThemeChange = onThemeChange,
+                                    deleteMyDataBusy = deleteMyDataBusy,
+                                    onDeleteMyData = onDeleteMyData,
+                                    onSave = { name, phone, dist, addr, lm ->
+                                        viewModel.saveCustomerProfile(name, phone, dist, addr, lm)
+                                    },
+                                    onSubmitComplaint = { s, d -> viewModel.submitComplaint(s, d) },
+                                    onSignOut = onSignOut
+                                )
+                            }
                         }
                     }
+
+                    // Swiggy-style spring-animated Floating View Cart Pill Bar
+                    SwiggyFloatingCartBar(
+                        visible = tabs[selectedTab] == CustomerTab.MARKET && cartBadgeCount > 0,
+                        itemCount = cartItems.size,
+                        totalKg = cartBadgeCount,
+                        grandTotalInr = floatingCartTotal,
+                        onViewCart = { selectedTab = CustomerTab.CART.ordinal },
+                        modifier = Modifier.align(Alignment.BottomCenter)
+                    )
                 }
             }
         }
@@ -349,6 +386,16 @@ fun CustomerPortalScreen(
             onDismiss = { showNotifications = false }
         )
     }
+
+    trackedDelivery?.let { selected ->
+        val deliveries by viewModel.deliveries.collectAsStateWithLifecycle()
+        val latest = deliveries.firstOrNull { it.id == selected.id } ?: selected
+        LiveDeliveryTrackingDialog(
+            assignment = latest,
+            isDeliveryPartnerControls = false,
+            onDismiss = { trackedDelivery = null }
+        )
+    }
 }
 
 @Composable
@@ -357,16 +404,35 @@ private fun CustomerMarketplaceTab(
     productsState: UiState<List<Product>>,
     farmers: List<FarmerProfile>,
     cartQtyMap: Map<String, Int>,
+    hasFloatingCartBar: Boolean,
     onInspectProduct: (Product) -> Unit,
     onIncrementProduct: (Product) -> Unit,
     onDecrementProduct: (Product) -> Unit
 ) {
     var search by remember { mutableStateOf("") }
-    var selectedCategory by remember { mutableStateOf<ProductCategory?>(null) }
-    var filterMode by remember { mutableStateOf("ALL") } // ALL, NEARBY, SEASONAL, FEATURED
+    var selectedCategoryKey by remember { mutableStateOf("ALL") }
+
+    val categoryBubbles = remember {
+        buildList {
+            add(SwiggyCategoryBubbleItem("ALL", "All", Icons.Outlined.GridView))
+            add(SwiggyCategoryBubbleItem("NEARBY", "Nearby", Icons.Outlined.LocationOn))
+            ProductCategory.entries.forEach { cat ->
+                val icon = when (cat) {
+                    ProductCategory.VEGETABLES -> Icons.Outlined.Eco
+                    ProductCategory.FRUITS -> Icons.Outlined.Park
+                    ProductCategory.GRAINS -> Icons.Outlined.Grain
+                    ProductCategory.PULSES -> Icons.Outlined.Spa
+                    ProductCategory.SPICES -> Icons.Outlined.LocalFireDepartment
+                    ProductCategory.GREENS -> Icons.Outlined.Grass
+                    ProductCategory.OTHER -> Icons.Outlined.Inventory2
+                }
+                add(SwiggyCategoryBubbleItem(cat.name, cat.displayNameEn, icon))
+            }
+        }
+    }
 
     val allProducts = (productsState as? UiState.Success)?.data
-    val filteredProducts = remember(allProducts, search, selectedCategory, filterMode, customerDistrict) {
+    val filteredProducts = remember(allProducts, search, selectedCategoryKey, customerDistrict) {
         if (allProducts == null) emptyList()
         else {
             val q = search.trim().lowercase()
@@ -375,14 +441,12 @@ private fun CustomerMarketplaceTab(
                     p.name.lowercase().contains(q) ||
                     p.farmerName.lowercase().contains(q) ||
                     p.district.lowercase().contains(q)
-                val matchesCat = selectedCategory == null || p.parsedCategory == selectedCategory
-                val matchesMode = when (filterMode) {
+                val matchesBubble = when (selectedCategoryKey) {
+                    "ALL" -> true
                     "NEARBY" -> p.district.equals(customerDistrict, ignoreCase = true)
-                    "SEASONAL" -> p.seasonal
-                    "FEATURED" -> p.featured
-                    else -> true
+                    else -> p.parsedCategory.name == selectedCategoryKey
                 }
-                matchesQuery && matchesCat && matchesMode && p.availableKg > 0
+                matchesQuery && matchesBubble && p.availableKg > 0
             }
         }
     }
@@ -390,54 +454,96 @@ private fun CustomerMarketplaceTab(
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 18.dp),
+        contentPadding = PaddingValues(
+            top = 14.dp,
+            bottom = if (hasFloatingCartBar) 96.dp else 20.dp
+        ),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
+        // Swiggy Instamart Search Pill
         item {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                VayalxTextField(
-                    value = search,
-                    onValueChange = { search = it },
-                    label = "Search vegetables, fruits, or district",
-                    placeholder = "e.g., Tomatoes, Ponni Rice, Thanjavur",
+            Box(modifier = Modifier.padding(horizontal = 16.dp)) {
+                SwiggySearchBarPill(
+                    query = search,
+                    onQueryChange = { search = it },
+                    placeholder = "Search tomatoes, Ponni rice, or district...",
                     modifier = Modifier.testTag("marketplace_search_input")
                 )
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    item {
-                        FilterChip(
-                            selected = selectedCategory == null && filterMode == "ALL",
-                            onClick = { selectedCategory = null; filterMode = "ALL" },
-                            label = { Text("All") }
-                        )
+            }
+        }
+
+        // Swiggy Editorial Monochrome Hero Banner
+        item {
+            Box(modifier = Modifier.padding(horizontal = 16.dp)) {
+                SwiggyEditorialHeroBanner(
+                    badge = "DIRECT FROM FARMS",
+                    headline = "Fresh Tamil Nadu Harvest",
+                    subtitle = "100% farmer price · Whole-kg fair delivery",
+                    ctaLabel = if (selectedCategoryKey == "NEARBY") "Showing Nearby" else "Explore Nearby",
+                    onCtaClick = {
+                        selectedCategoryKey = if (selectedCategoryKey == "NEARBY") "ALL" else "NEARBY"
                     }
-                    item {
-                        FilterChip(
-                            selected = filterMode == "NEARBY",
-                            onClick = { filterMode = if (filterMode == "NEARBY") "ALL" else "NEARBY" },
-                            label = { Text("Nearby") }
-                        )
-                    }
-                    items(ProductCategory.entries) { cat ->
-                        FilterChip(
-                            selected = selectedCategory == cat,
-                            onClick = { selectedCategory = if (selectedCategory == cat) null else cat },
-                            label = { Text(cat.displayNameEn) }
-                        )
-                    }
+                )
+            }
+        }
+
+        // Swiggy Instamart Category Bubble Carousel
+        item {
+            SwiggyCategoryBubbleStrip(
+                items = categoryBubbles,
+                selectedKey = selectedCategoryKey,
+                onSelect = { selectedCategoryKey = it }
+            )
+        }
+
+        // Section Title + Count Pill
+        item {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = when (selectedCategoryKey) {
+                        "ALL" -> "Fresh From Farms"
+                        "NEARBY" -> "Near ${customerDistrict.ifBlank { "You" }}"
+                        else -> ProductCategory.entries.firstOrNull { it.name == selectedCategoryKey }?.displayNameEn ?: "Produce"
+                    },
+                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
+                    color = MaterialTheme.colorScheme.onBackground
+                )
+                if (productsState is UiState.Success) {
+                    VayalxStatusBadge("${filteredProducts.size} items", BadgeTone.NEUTRAL)
                 }
             }
         }
 
         when (productsState) {
-            UiState.Loading -> item { VayalxLoadingState("Loading fresh farm produce...") }
-            is UiState.Error -> item { VayalxErrorState(productsState.message) }
+            UiState.Loading -> item {
+                Box(modifier = Modifier.padding(horizontal = 16.dp)) {
+                    VayalxLoadingState("Loading fresh farm produce...")
+                }
+            }
+            is UiState.Error -> item {
+                Box(modifier = Modifier.padding(horizontal = 16.dp)) {
+                    VayalxErrorState(productsState.message)
+                }
+            }
             is UiState.Success -> {
                 if (filteredProducts.isEmpty()) {
                     item {
-                        VayalxEmptyState(
-                            title = "No Produce Available",
-                            description = "Clear filters or check back when farmers add fresh stock."
-                        )
+                        Box(modifier = Modifier.padding(horizontal = 16.dp)) {
+                            VayalxEmptyState(
+                                title = "No Produce Available",
+                                description = "Clear filters or check back when farmers add fresh stock.",
+                                actionLabel = if (selectedCategoryKey != "ALL" || search.isNotBlank()) "Reset Filters" else null,
+                                onAction = if (selectedCategoryKey != "ALL" || search.isNotBlank()) {
+                                    { selectedCategoryKey = "ALL"; search = "" }
+                                } else null
+                            )
+                        }
                     }
                 } else {
                     items(
@@ -445,7 +551,9 @@ private fun CustomerMarketplaceTab(
                         key = { row -> row.joinToString("_") { it.id } }
                     ) { rowPair ->
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp),
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             val leftProduct = rowPair[0]
@@ -626,6 +734,9 @@ internal fun CustomerCartCheckoutTab(
 ) {
     var deliveryAddress by remember(savedAddressText) { mutableStateOf(savedAddressText) }
     var addressError by remember { mutableStateOf<String?>(null) }
+    var confirmedDropCoord by remember { mutableStateOf<GeoPointCoord?>(null) }
+    var showDropPinDialog by remember { mutableStateOf(false) }
+    var showPaymentGatewayDialog by remember { mutableStateOf(false) }
 
     // Synchronous fallback prevents any blank/empty flash while switching tabs
     val effectiveSnapshot = snapshot ?: remember(cartItems) {
@@ -769,17 +880,17 @@ internal fun CustomerCartCheckoutTab(
                         }
                     }
                 }
-                Spacer(Modifier.height(6.dp))
-                VayalxDivider()
+                Spacer(Modifier.height(8.dp))
+                SwiggyDashedDivider(Modifier.padding(vertical = 4.dp))
                 VayalxKeyValueRow("Farmer Product Subtotal (100% to Farmer)", formatInr(group.productSubtotal))
                 VayalxKeyValueRow("Group Delivery Allocation (${group.totalKg} kg)", formatInr(group.deliveryAllocation))
             }
         }
 
-        // Checkout Breakdown & Admin Escrow Order Placement
+        // Swiggy Bill Details & Admin Escrow Order Placement
         item {
             VayalxCard {
-                Text("Delivery Address & Checkout", style = MaterialTheme.typography.titleMedium)
+                Text("Bill Details & Delivery Address", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
                 Spacer(Modifier.height(10.dp))
                 VayalxTextField(
                     value = deliveryAddress,
@@ -792,27 +903,93 @@ internal fun CustomerCartCheckoutTab(
                     supportingText = addressError,
                     modifier = Modifier.testTag("checkout_address_input")
                 )
-                Spacer(Modifier.height(12.dp))
-                VayalxKeyValueRow("Total Product Subtotal", formatInr(effectiveSnapshot.totalProductSubtotal))
-                VayalxKeyValueRow("Total Delivery Allocation", formatInr(effectiveSnapshot.totalDeliveryAllocation))
-                VayalxDivider()
-                VayalxKeyValueRow("Final Payable Amount", formatInr(effectiveSnapshot.grandTotal), emphasized = true)
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Confirmed Delivery Pin (OSM)", style = MaterialTheme.typography.labelLarge)
+                        Text(
+                            text = confirmedDropCoord?.let { TrackingFormatters.formatCoordinates(it) }
+                                ?: "Tap below to confirm exact drop location via GPS or Map",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    VayalxStatusBadge(
+                        text = if (confirmedDropCoord != null) "PINNED" else "OPTIONAL",
+                        tone = if (confirmedDropCoord != null) BadgeTone.VERIFIED else BadgeTone.NEUTRAL
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+                VayalxSecondaryButton(
+                    text = if (confirmedDropCoord != null) "Update Delivery Pin (GPS / Map)" else "Confirm Delivery Pin (GPS / Map)",
+                    icon = Icons.Outlined.LocationOn,
+                    onClick = { showDropPinDialog = true },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("checkout_confirm_pin_button")
+                )
                 Spacer(Modifier.height(14.dp))
+                VayalxKeyValueRow("Item Total (100% to Farmers)", formatInr(effectiveSnapshot.totalProductSubtotal))
+                VayalxKeyValueRow("Delivery Fee Allocation", formatInr(effectiveSnapshot.totalDeliveryAllocation))
+                SwiggyDashedDivider(Modifier.padding(vertical = 8.dp))
+                VayalxKeyValueRow("To Pay", formatInr(effectiveSnapshot.grandTotal), emphasized = true)
+                Spacer(Modifier.height(16.dp))
 
                 VayalxPrimaryButton(
-                    text = "Place Order · ${formatInr(effectiveSnapshot.grandTotal)}",
+                    text = "Proceed to Pay · ${formatInr(effectiveSnapshot.grandTotal)}",
                     loading = busy,
                     onClick = {
                         if (deliveryAddress.trim().length < 5) {
                             addressError = "Please enter a complete delivery address (at least 5 characters)."
                         } else {
-                            viewModel.checkout(account, deliveryAddress, account.district.ifBlank { "Tamil Nadu" })
+                            addressError = null
+                            showPaymentGatewayDialog = true
                         }
                     },
                     modifier = Modifier.fillMaxWidth().testTag("place_order_button")
                 )
             }
         }
+    }
+
+    if (showPaymentGatewayDialog) {
+        VayalxPaymentGatewayDialog(
+            account = account,
+            farmerSubtotal = effectiveSnapshot.totalProductSubtotal,
+            deliveryAllocation = effectiveSnapshot.totalDeliveryAllocation,
+            grandTotal = effectiveSnapshot.grandTotal,
+            paymentConfig = viewModel.paymentConfig,
+            busy = busy,
+            onDismiss = { showPaymentGatewayDialog = false },
+            onConfirmPayment = { paymentDetails ->
+                showPaymentGatewayDialog = false
+                viewModel.checkout(
+                    account = account,
+                    deliveryAddress = deliveryAddress,
+                    district = account.district.ifBlank { "Tamil Nadu" },
+                    confirmedDeliveryCoord = confirmedDropCoord,
+                    paymentDetails = paymentDetails
+                )
+            }
+        )
+    }
+
+    if (showDropPinDialog) {
+        ConfirmLocationPinDialog(
+            title = "Confirm Delivery Location",
+            subtitle = "Use your device GPS or tap your exact doorstep on OpenStreetMap",
+            districtHint = account.district,
+            initialCoord = confirmedDropCoord,
+            onDismiss = { showDropPinDialog = false },
+            onConfirm = { coord ->
+                confirmedDropCoord = coord
+                showDropPinDialog = false
+            }
+        )
     }
 }
 
@@ -830,59 +1007,65 @@ internal fun OrderConfirmationCartView(
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         item {
-            VayalxCard {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.CheckCircle,
-                        contentDescription = "Order Confirmed",
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(36.dp)
-                    )
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text("Order Confirmed", style = MaterialTheme.typography.headlineSmall)
-                        Text(
-                            "Order #${summary.orderId.take(8)}",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+            SwiggyEntranceReveal {
+                VayalxCard {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.CheckCircle,
+                            contentDescription = "Order Confirmed",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(38.dp)
                         )
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text("Order Confirmed", style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold))
+                            Text(
+                                "Order #${summary.orderId.take(8)}",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        VayalxStatusBadge("ESCROW HELD", BadgeTone.INFO)
                     }
-                    VayalxStatusBadge("ESCROW HELD", BadgeTone.INFO)
+
+                    Spacer(Modifier.height(14.dp))
+                    Text(
+                        text = "Your payment has been routed to VAYALX Administration Escrow. Once verified and approved by Administration, funds split directly to the Farmer and Delivery Partner.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    Spacer(Modifier.height(14.dp))
+                    SwiggyDashedDivider(Modifier.padding(vertical = 4.dp))
+                    Spacer(Modifier.height(6.dp))
+                    VayalxKeyValueRow("Produce Quantity", "${summary.itemCount} items · ${summary.totalKg} kg")
+                    VayalxKeyValueRow("Farmer Share (100% Produce)", formatInr(summary.farmerSubtotal))
+                    VayalxKeyValueRow("Delivery Partner Share", formatInr(summary.deliveryAllocation))
+                    SwiggyDashedDivider(Modifier.padding(vertical = 6.dp))
+                    VayalxKeyValueRow("Total Payable", formatInr(summary.grandTotal), emphasized = true)
+                    if (!summary.paymentMethodSummary.isNullOrBlank()) {
+                        Spacer(Modifier.height(6.dp))
+                        VayalxKeyValueRow("Payment Method", summary.paymentMethodSummary, monoValue = false)
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    VayalxKeyValueRow("Delivery Address", summary.deliveryAddress, monoValue = false)
+
+                    Spacer(Modifier.height(18.dp))
+                    VayalxPrimaryButton(
+                        text = "Track Order",
+                        onClick = onTrackOrders,
+                        modifier = Modifier.fillMaxWidth().testTag("confirmation_track_order_button")
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    VayalxSecondaryButton(
+                        text = "Continue Shopping",
+                        onClick = onContinueShopping,
+                        modifier = Modifier.fillMaxWidth().testTag("confirmation_continue_shopping_button")
+                    )
                 }
-
-                Spacer(Modifier.height(14.dp))
-                Text(
-                    text = "Your payment has been routed to VAYALX Administration Escrow. Once verified and approved by Administration, funds split directly to the Farmer and Delivery Partner.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-
-                Spacer(Modifier.height(14.dp))
-                VayalxDivider()
-                Spacer(Modifier.height(8.dp))
-                VayalxKeyValueRow("Produce Quantity", "${summary.itemCount} items · ${summary.totalKg} kg")
-                VayalxKeyValueRow("Farmer Share (100% Produce)", formatInr(summary.farmerSubtotal))
-                VayalxKeyValueRow("Delivery Partner Share", formatInr(summary.deliveryAllocation))
-                VayalxDivider()
-                VayalxKeyValueRow("Total Payable", formatInr(summary.grandTotal), emphasized = true)
-                Spacer(Modifier.height(8.dp))
-                VayalxKeyValueRow("Delivery Address", summary.deliveryAddress, monoValue = false)
-
-                Spacer(Modifier.height(18.dp))
-                VayalxPrimaryButton(
-                    text = "Track Order",
-                    onClick = onTrackOrders,
-                    modifier = Modifier.fillMaxWidth().testTag("confirmation_track_order_button")
-                )
-                Spacer(Modifier.height(10.dp))
-                VayalxSecondaryButton(
-                    text = "Continue Shopping",
-                    onClick = onContinueShopping,
-                    modifier = Modifier.fillMaxWidth().testTag("confirmation_continue_shopping_button")
-                )
             }
         }
     }
@@ -893,6 +1076,7 @@ private fun CustomerOrdersTab(
     ordersState: UiState<List<OrderRecord>>,
     orderGroups: List<FarmerOrderGroup>,
     deliveries: List<DeliveryAssignment>,
+    onOpenLiveTracking: (DeliveryAssignment) -> Unit,
     onCancelOrder: (OrderRecord, String) -> Unit,
     onRequestRefund: (OrderRecord, String) -> Unit
 ) {
@@ -922,7 +1106,7 @@ private fun CustomerOrdersTab(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text("Order #${order.id.take(8)}", style = MaterialTheme.typography.titleMedium)
+                                Text("Order #${order.id.take(8)}", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
                                 VayalxStatusBadge(
                                     text = order.orderStatus,
                                     tone = when (order.parsedOrderStatus) {
@@ -932,14 +1116,32 @@ private fun CustomerOrdersTab(
                                     }
                                 )
                             }
-                            Spacer(Modifier.height(6.dp))
+                            if (order.parsedOrderStatus != OrderStatus.CANCELLED) {
+                                val currentStage = remember(order.orderStatus, order.paymentStatus, orderDeliveries) {
+                                    val deliveryStatuses = orderDeliveries.map { it.parsedStatus }
+                                    when {
+                                        order.parsedOrderStatus == OrderStatus.COMPLETED || deliveryStatuses.any { it == DeliveryStatus.DELIVERED } -> 4
+                                        deliveryStatuses.any { it == DeliveryStatus.OUT_FOR_DELIVERY || it == DeliveryStatus.PICKED_UP } -> 3
+                                        deliveryStatuses.any { it == DeliveryStatus.ASSIGNED || it == DeliveryStatus.ACCEPTED || it == DeliveryStatus.REACHED_FARMER } -> 2
+                                        order.paymentStatus.contains("VERIFIED", ignoreCase = true) || order.parsedOrderStatus == OrderStatus.CONFIRMED -> 1
+                                        else -> 0
+                                    }
+                                }
+                                Spacer(Modifier.height(12.dp))
+                                SwiggyOrderProgressRail(
+                                    stages = listOf("Placed", "Escrow", "Packed", "On Way", "Done"),
+                                    currentStageIndex = currentStage
+                                )
+                            }
+                            Spacer(Modifier.height(10.dp))
+                            SwiggyDashedDivider(Modifier.padding(vertical = 4.dp))
                             VayalxKeyValueRow("Payment Status", order.paymentStatus.replace('_', ' '), monoValue = false)
                             VayalxKeyValueRow("Product Subtotal", formatInr(order.totalProductSubtotal))
                             VayalxKeyValueRow("Delivery Allocation", formatInr(order.totalDeliveryAllocation))
                             VayalxKeyValueRow("Total Payable", formatInr(order.grandTotal), emphasized = true)
 
                             if (groups.isNotEmpty()) {
-                                VayalxDivider(Modifier.padding(vertical = 8.dp))
+                                SwiggyDashedDivider(Modifier.padding(vertical = 8.dp))
                                 Text("Per-Farmer Fulfilment Tracking", style = MaterialTheme.typography.labelLarge)
                                 groups.forEach { g ->
                                     val d = orderDeliveries.firstOrNull { it.groupId == g.id }
@@ -949,6 +1151,17 @@ private fun CustomerOrdersTab(
                                             if (d != null) " → Delivery: ${d.parsedStatus.labelEn}" else "",
                                         style = MaterialTheme.typography.bodySmall
                                     )
+                                    if (d != null) {
+                                        Spacer(Modifier.height(6.dp))
+                                        VayalxPrimaryButton(
+                                            text = "Track Live on Map (OSM)",
+                                            icon = Icons.Outlined.Map,
+                                            onClick = { onOpenLiveTracking(d) },
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .testTag("customer_track_map_${d.id}")
+                                        )
+                                    }
                                 }
                             }
 

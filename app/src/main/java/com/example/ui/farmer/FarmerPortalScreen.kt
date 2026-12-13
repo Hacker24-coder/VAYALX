@@ -27,7 +27,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Dashboard
+import androidx.compose.material.icons.filled.Inventory2
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.outlined.AccountBalance
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Agriculture
@@ -36,22 +41,19 @@ import androidx.compose.material.icons.outlined.Dashboard
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Inventory2
+import androidx.compose.material.icons.outlined.LocationOn
+import androidx.compose.material.icons.outlined.Map
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.ReceiptLong
 import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Badge
-import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
@@ -60,56 +62,57 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.firebase.UiState
 import com.example.data.local.PhotoEncoder
+import com.example.data.remote.TrackingFormatters
 import com.example.domain.engine.DeliveryPricingEngine
 import com.example.domain.engine.QuantityValidationResult
+import com.example.domain.model.DeliveryAssignment
 import com.example.domain.model.FarmerGroupStatus
 import com.example.domain.model.FarmerOrderGroup
+import com.example.domain.model.FarmerProfile
 import com.example.domain.model.NotificationItem
 import com.example.domain.model.Product
 import com.example.domain.model.ProductCategory
 import com.example.domain.model.ProductStatus
 import com.example.domain.model.SettlementRecord
-import com.example.domain.model.TamilNaduDistricts
 import com.example.domain.model.UserAccount
 import com.example.domain.model.VerificationStatus
 import com.example.ui.components.BadgeTone
 import com.example.ui.components.ChartBarPoint
+import com.example.ui.components.SwiggyBottomNavBar
+import com.example.ui.components.SwiggyDashedDivider
+import com.example.ui.components.SwiggyDirectionalTabHost
+import com.example.ui.components.SwiggyHeroMetric
+import com.example.ui.components.SwiggyInvertedHeroCard
+import com.example.ui.components.SwiggyNavDestination
+import com.example.ui.components.SwiggyPillOption
+import com.example.ui.components.SwiggyPortalHeader
+import com.example.ui.components.SwiggySegmentedPillRow
 import com.example.ui.components.VayalxBarChart
 import com.example.ui.components.VayalxCard
-import com.example.ui.components.VayalxDivider
 import com.example.ui.components.VayalxEmptyState
 import com.example.ui.components.VayalxErrorState
 import com.example.ui.components.VayalxKeyValueRow
-import com.example.ui.components.VayalxKpiCard
-import com.example.ui.components.VayalxLanguageToggle
 import com.example.ui.components.VayalxLoadingState
 import com.example.ui.components.VayalxPhotoUploadBox
-import com.example.ui.components.VayalxPortalTopBarTitle
 import com.example.ui.components.VayalxPrimaryButton
 import com.example.ui.components.VayalxSecondaryButton
 import com.example.ui.components.VayalxSectionHeader
@@ -120,13 +123,19 @@ import com.example.ui.components.formatInr
 import com.example.ui.i18n.AppLanguage
 import com.example.ui.i18n.vayalxStrings
 import com.example.ui.theme.VayalxAppThemeMode
+import com.example.ui.tracking.ConfirmLocationPinDialog
+import com.example.ui.tracking.LiveDeliveryTrackingDialog
 import kotlinx.coroutines.launch
 
-private enum class FarmerTab(val label: String, val icon: ImageVector) {
-    DASHBOARD("Home", Icons.Outlined.Dashboard),
-    PRODUCTS("Products", Icons.Outlined.Inventory2),
-    ORDERS("Orders", Icons.Outlined.ReceiptLong),
-    MORE("More", Icons.Outlined.Person)
+private enum class FarmerTab(
+    val label: String,
+    val selectedIcon: ImageVector,
+    val unselectedIcon: ImageVector
+) {
+    DASHBOARD("Home", Icons.Filled.Dashboard, Icons.Outlined.Dashboard),
+    PRODUCTS("Products", Icons.Filled.Inventory2, Icons.Outlined.Inventory2),
+    ORDERS("Orders", Icons.Filled.ReceiptLong, Icons.Outlined.ReceiptLong),
+    MORE("More", Icons.Filled.Person, Icons.Outlined.Person)
 }
 
 private enum class FarmerMoreSection(val label: String, val icon: ImageVector) {
@@ -147,7 +156,7 @@ fun FarmerPortalScreen(
     themeMode: VayalxAppThemeMode,
     onThemeChange: (VayalxAppThemeMode) -> Unit,
     onUploadLandPhoto: (String) -> Unit,
-    onSubmitBankDetails: (holderName: String, bankName: String, accountNumber: String, ifscCode: String) -> Unit,
+    onSubmitBankDetails: (holderName: String, bankName: String, accountNumber: String, ifscCode: String, upiId: String?) -> Unit,
     deleteMyDataBusy: Boolean,
     onDeleteMyData: () -> Unit,
     onSignOut: () -> Unit
@@ -156,6 +165,8 @@ fun FarmerPortalScreen(
     val productsState by viewModel.productsState.collectAsStateWithLifecycle()
     val ordersState by viewModel.ordersState.collectAsStateWithLifecycle()
     val settlements by viewModel.settlementsState.collectAsStateWithLifecycle()
+    val farmerProfile by viewModel.farmerProfile.collectAsStateWithLifecycle()
+    val farmerDeliveries by viewModel.deliveriesState.collectAsStateWithLifecycle()
     val busyGroupIds by viewModel.busyGroupIds.collectAsStateWithLifecycle()
     val actionMessage by viewModel.actionMessage.collectAsStateWithLifecycle()
 
@@ -164,6 +175,8 @@ fun FarmerPortalScreen(
     var showProductDialog by remember { mutableStateOf(false) }
     var editingProduct by remember { mutableStateOf<Product?>(null) }
     var showNotificationsSheet by remember { mutableStateOf(false) }
+    var showPickupPinDialog by remember { mutableStateOf(false) }
+    var trackedDelivery by remember { mutableStateOf<DeliveryAssignment?>(null) }
 
     BackHandler(enabled = selectedTab != 0) {
         selectedTab = 0
@@ -179,39 +192,53 @@ fun FarmerPortalScreen(
 
     val unreadCount = remember(notifications) { notifications.count { !it.read } }
     val tabs = FarmerTab.entries
+    val navDestinations = remember {
+        tabs.map { tab ->
+            SwiggyNavDestination(
+                label = tab.label,
+                selectedIcon = tab.selectedIcon,
+                unselectedIcon = tab.unselectedIcon,
+                testTag = "farmer_tab_${tab.name.lowercase()}"
+            )
+        }
+    }
+    val moreOptions = remember {
+        FarmerMoreSection.entries.map { section ->
+            SwiggyPillOption(
+                value = section,
+                label = section.label,
+                icon = section.icon,
+                testTag = "farmer_more_${section.name.lowercase()}"
+            )
+        }
+    }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val useRail = maxWidth >= 680.dp
 
         Scaffold(
+            containerColor = MaterialTheme.colorScheme.background,
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
             snackbarHost = { SnackbarHost(snackbarHostState) },
             topBar = {
-                TopAppBar(
-                    title = {
-                        VayalxPortalTopBarTitle(
-                            displayName = account.fullName.ifBlank { strings.farmer }
-                        )
-                    },
-                    actions = {
-                        VayalxLanguageToggle(currentLanguage = language, onToggle = onLanguageChange)
-                        IconButton(
-                            onClick = { showNotificationsSheet = true },
-                            modifier = Modifier.testTag("farmer_notifications_button")
-                        ) {
-                            BadgedBox(badge = { if (unreadCount > 0) Badge { Text("$unreadCount") } }) {
-                                Icon(Icons.Outlined.Notifications, contentDescription = strings.notificationsTitle)
-                            }
-                        }
-                    },
-                    colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background)
+                SwiggyPortalHeader(
+                    title = account.fullName.ifBlank { strings.farmer },
+                    subtitle = "${account.district.ifBlank { "Tamil Nadu" }} · Farmer Partner",
+                    leadingTag = account.verificationStatus,
+                    language = language,
+                    onLanguageChange = onLanguageChange,
+                    unreadNotifications = unreadCount,
+                    onNotificationsClick = { showNotificationsSheet = true },
+                    notificationsTestTag = "farmer_notifications_button"
                 )
             },
             floatingActionButton = {
                 if (tabs[selectedTab] == FarmerTab.PRODUCTS) {
                     FloatingActionButton(
                         onClick = { editingProduct = null; showProductDialog = true },
-                        containerColor = MaterialTheme.colorScheme.secondary,
-                        contentColor = MaterialTheme.colorScheme.onSecondary,
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                        shape = RoundedCornerShape(16.dp),
                         modifier = Modifier.testTag("farmer_add_product_fab")
                     ) {
                         Icon(Icons.Outlined.Add, contentDescription = "Add Product")
@@ -220,24 +247,11 @@ fun FarmerPortalScreen(
             },
             bottomBar = {
                 if (!useRail) {
-                    NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
-                        tabs.forEachIndexed { index, tab ->
-                            NavigationBarItem(
-                                selected = selectedTab == index,
-                                onClick = { selectedTab = index },
-                                icon = { Icon(tab.icon, contentDescription = tab.label) },
-                                label = {
-                                    Text(
-                                        text = tab.label,
-                                        maxLines = 1,
-                                        softWrap = false,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                },
-                                modifier = Modifier.testTag("farmer_tab_${tab.name.lowercase()}")
-                            )
-                        }
-                    }
+                    SwiggyBottomNavBar(
+                        destinations = navDestinations,
+                        selectedIndex = selectedTab,
+                        onSelect = { selectedTab = it }
+                    )
                 }
             }
         ) { innerPadding ->
@@ -245,92 +259,94 @@ fun FarmerPortalScreen(
                 if (useRail) {
                     NavigationRail(containerColor = MaterialTheme.colorScheme.surface) {
                         tabs.forEachIndexed { index, tab ->
+                            val selected = selectedTab == index
                             NavigationRailItem(
-                                selected = selectedTab == index,
+                                selected = selected,
                                 onClick = { selectedTab = index },
-                                icon = { Icon(tab.icon, contentDescription = tab.label) },
-                                label = { Text(tab.label) }
+                                icon = { Icon(if (selected) tab.selectedIcon else tab.unselectedIcon, contentDescription = tab.label) },
+                                label = { Text(tab.label) },
+                                modifier = Modifier.testTag("farmer_tab_${tab.name.lowercase()}")
                             )
                         }
                     }
                 }
 
                 Box(modifier = Modifier.weight(1f).fillMaxSize()) {
-                    when (tabs[selectedTab]) {
-                        FarmerTab.DASHBOARD -> FarmerDashboardTab(
-                            account = account,
-                            productsState = productsState,
-                            ordersState = ordersState,
-                            settlements = settlements,
-                            onUploadLandPhoto = onUploadLandPhoto,
-                            onPhotoError = { viewModel.postActionMessage(it) },
-                            onNavigateTab = { selectedTab = it.ordinal },
-                            onOpenMoreSection = { section ->
-                                selectedMoreSection = section
-                                selectedTab = FarmerTab.MORE.ordinal
-                            }
-                        )
-
-                        FarmerTab.PRODUCTS -> FarmerProductsTab(
-                            productsState = productsState,
-                            onAdd = { editingProduct = null; showProductDialog = true },
-                            onEdit = { editingProduct = it; showProductDialog = true },
-                            onDelete = { viewModel.deleteProduct(it.id) }
-                        )
-
-                        FarmerTab.ORDERS -> FarmerOrdersTab(
-                            ordersState = ordersState,
-                            busyGroupIds = busyGroupIds,
-                            onAdvanceStatus = { group, next -> viewModel.updateOrderStatus(group, next) }
-                        )
-
-                        FarmerTab.MORE -> {
-                            Column(modifier = Modifier.fillMaxSize()) {
-                                LazyRow(
-                                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    items(FarmerMoreSection.entries) { section ->
-                                        FilterChip(
-                                            selected = selectedMoreSection == section,
-                                            onClick = { selectedMoreSection = section },
-                                            leadingIcon = {
-                                                Icon(
-                                                    imageVector = section.icon,
-                                                    contentDescription = section.label,
-                                                    modifier = Modifier.size(18.dp)
-                                                )
-                                            },
-                                            label = { Text(section.label) },
-                                            modifier = Modifier.testTag("farmer_more_${section.name.lowercase()}")
-                                        )
-                                    }
+                    SwiggyDirectionalTabHost(
+                        targetState = tabs[selectedTab],
+                        indexOf = { it.ordinal },
+                        modifier = Modifier.fillMaxSize()
+                    ) { activeTab ->
+                        when (activeTab) {
+                            FarmerTab.DASHBOARD -> FarmerDashboardTab(
+                                account = account,
+                                farmerProfile = farmerProfile,
+                                productsState = productsState,
+                                ordersState = ordersState,
+                                settlements = settlements,
+                                onConfirmPickupPin = { showPickupPinDialog = true },
+                                onUploadLandPhoto = onUploadLandPhoto,
+                                onPhotoError = { viewModel.postActionMessage(it) },
+                                onNavigateTab = { selectedTab = it.ordinal },
+                                onOpenMoreSection = { section ->
+                                    selectedMoreSection = section
+                                    selectedTab = FarmerTab.MORE.ordinal
                                 }
-                                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                                    when (selectedMoreSection) {
-                                        FarmerMoreSection.WEATHER -> FarmerWeatherTab(
-                                            viewModel = viewModel,
-                                            language = language
-                                        )
+                            )
 
-                                        FarmerMoreSection.SCHEMES -> FarmerSchemesTab(
-                                            account = account,
-                                            viewModel = viewModel,
-                                            language = language
-                                        )
+                            FarmerTab.PRODUCTS -> FarmerProductsTab(
+                                productsState = productsState,
+                                onAdd = { editingProduct = null; showProductDialog = true },
+                                onEdit = { editingProduct = it; showProductDialog = true },
+                                onDelete = { viewModel.deleteProduct(it.id) }
+                            )
 
-                                        FarmerMoreSection.PROFILE -> FarmerProfileEarningsTab(
-                                            account = account,
-                                            viewModel = viewModel,
-                                            settlements = settlements,
-                                            themeMode = themeMode,
-                                            onThemeChange = onThemeChange,
-                                            onUploadLandPhoto = onUploadLandPhoto,
-                                            onSubmitBankDetails = onSubmitBankDetails,
-                                            deleteMyDataBusy = deleteMyDataBusy,
-                                            onDeleteMyData = onDeleteMyData,
-                                            onSignOut = onSignOut
-                                        )
+                            FarmerTab.ORDERS -> FarmerOrdersTab(
+                                ordersState = ordersState,
+                                deliveries = farmerDeliveries,
+                                busyGroupIds = busyGroupIds,
+                                onAdvanceStatus = { group, next -> viewModel.updateOrderStatus(group, next) },
+                                onOpenLiveTracking = { assignment -> trackedDelivery = assignment }
+                            )
+
+                            FarmerTab.MORE -> {
+                                Column(modifier = Modifier.fillMaxSize()) {
+                                    SwiggySegmentedPillRow(
+                                        options = moreOptions,
+                                        selected = selectedMoreSection,
+                                        onSelect = { selectedMoreSection = it },
+                                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)
+                                    )
+                                    SwiggyDirectionalTabHost(
+                                        targetState = selectedMoreSection,
+                                        indexOf = { it.ordinal },
+                                        modifier = Modifier.weight(1f).fillMaxWidth()
+                                    ) { section ->
+                                        when (section) {
+                                            FarmerMoreSection.WEATHER -> FarmerWeatherTab(
+                                                viewModel = viewModel,
+                                                language = language
+                                            )
+
+                                            FarmerMoreSection.SCHEMES -> FarmerSchemesTab(
+                                                account = account,
+                                                viewModel = viewModel,
+                                                language = language
+                                            )
+
+                                            FarmerMoreSection.PROFILE -> FarmerProfileEarningsTab(
+                                                account = account,
+                                                viewModel = viewModel,
+                                                settlements = settlements,
+                                                themeMode = themeMode,
+                                                onThemeChange = onThemeChange,
+                                                onUploadLandPhoto = onUploadLandPhoto,
+                                                onSubmitBankDetails = onSubmitBankDetails,
+                                                deleteMyDataBusy = deleteMyDataBusy,
+                                                onDeleteMyData = onDeleteMyData,
+                                                onSignOut = onSignOut
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -372,14 +388,39 @@ fun FarmerPortalScreen(
             onDismiss = { showNotificationsSheet = false }
         )
     }
+
+    if (showPickupPinDialog) {
+        ConfirmLocationPinDialog(
+            title = "Confirm Farm Pickup Location",
+            subtitle = "Use your device GPS or tap your exact farm pickup spot on OpenStreetMap",
+            districtHint = farmerProfile?.district ?: account.district,
+            initialCoord = farmerProfile?.confirmedPickupCoord,
+            onDismiss = { showPickupPinDialog = false },
+            onConfirm = { coord ->
+                viewModel.confirmFarmPickupLocation(coord, farmerProfile?.farmName ?: account.district)
+                showPickupPinDialog = false
+            }
+        )
+    }
+
+    trackedDelivery?.let { activeTarget ->
+        val latest = farmerDeliveries.firstOrNull { it.id == activeTarget.id } ?: activeTarget
+        LiveDeliveryTrackingDialog(
+            assignment = latest,
+            isDeliveryPartnerControls = false,
+            onDismiss = { trackedDelivery = null }
+        )
+    }
 }
 
 @Composable
 private fun FarmerDashboardTab(
     account: UserAccount,
+    farmerProfile: FarmerProfile?,
     productsState: UiState<List<Product>>,
     ordersState: UiState<List<FarmerOrderGroup>>,
     settlements: List<SettlementRecord>,
+    onConfirmPickupPin: () -> Unit,
     onUploadLandPhoto: (String) -> Unit,
     onPhotoError: (String) -> Unit,
     onNavigateTab: (FarmerTab) -> Unit,
@@ -429,9 +470,23 @@ private fun FarmerDashboardTab(
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 20.dp),
-        verticalArrangement = Arrangement.spacedBy(18.dp)
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
+        item {
+            SwiggyInvertedHeroCard(
+                eyebrow = "FARM PARTNER SUMMARY",
+                headline = formatInr(totalSalesInr),
+                subtitle = "${validOrders.size} valid orders · 100% direct produce value",
+                metrics = listOf(
+                    SwiggyHeroMetric("Admin Paid", formatInr(completedPayout)),
+                    SwiggyHeroMetric("Pending", formatInr(pendingPayout)),
+                    SwiggyHeroMetric("Active", "$activeOrderCount"),
+                    SwiggyHeroMetric("Stock", "$totalStockKg kg")
+                )
+            )
+        }
+
         item {
             VayalxCard {
                 Row(
@@ -439,7 +494,7 @@ private fun FarmerDashboardTab(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Account & Land Verification", style = MaterialTheme.typography.titleMedium)
+                    Text("Account & Land Verification", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
                     val tone = when (account.parsedVerification) {
                         VerificationStatus.VERIFIED -> BadgeTone.VERIFIED
                         VerificationStatus.PENDING -> BadgeTone.PENDING
@@ -471,12 +526,13 @@ private fun FarmerDashboardTab(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text("Bank Account Verification", style = MaterialTheme.typography.titleMedium)
+                        Text("Bank Account Verification", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
                         Text(
                             text = if (account.hasBankDetails)
-                                "${account.bankName} · A/C ${account.bankAccountNumber} · ${account.bankIfscCode}"
+                                "${account.bankName} · A/C ${account.maskedBankAccount} · ${account.bankIfscCode}" +
+                                    if (!account.bankUpiId.isNullOrBlank()) " · UPI ${account.bankUpiId}" else ""
                             else
-                                "Bank details required for Admin verification & payout releases.",
+                                "Compulsory bank details required for Admin verification & 100% produce payout releases.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -501,37 +557,38 @@ private fun FarmerDashboardTab(
         }
 
         item {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                VayalxKpiCard(
-                    label = "Total Sales",
-                    value = formatInr(totalSalesInr),
-                    subtitle = "${validOrders.size} valid orders",
-                    icon = Icons.Outlined.Agriculture,
-                    modifier = Modifier.weight(1f)
-                )
-                VayalxKpiCard(
-                    label = "Admin Split Paid",
-                    value = formatInr(completedPayout),
-                    subtitle = "Pending: ${formatInr(pendingPayout)}",
-                    accentColor = MaterialTheme.colorScheme.secondary,
-                    modifier = Modifier.weight(1f)
-                )
-            }
-        }
-
-        item {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                VayalxKpiCard(
-                    label = "Active Orders",
-                    value = "$activeOrderCount",
-                    subtitle = "$completedOrderCount completed",
-                    modifier = Modifier.weight(1f)
-                )
-                VayalxKpiCard(
-                    label = "Live Inventory",
-                    value = "$totalStockKg kg",
-                    subtitle = "${products.size} SKUs listed",
-                    modifier = Modifier.weight(1f)
+            val confirmedCoord = farmerProfile?.confirmedPickupCoord
+            VayalxCard {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("Confirmed Farm Pickup Location", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
+                        Text(
+                            text = if (confirmedCoord != null) {
+                                "Pinned at ${TrackingFormatters.formatCoordinates(confirmedCoord)} (${farmerProfile.district})"
+                            } else {
+                                "Confirm your exact farm pickup pin using GPS or OpenStreetMap so delivery partners get accurate OSRM road routes."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    VayalxStatusBadge(
+                        text = if (confirmedCoord != null) "CONFIRMED" else "PIN NEEDED",
+                        tone = if (confirmedCoord != null) BadgeTone.VERIFIED else BadgeTone.PENDING
+                    )
+                }
+                Spacer(Modifier.height(12.dp))
+                VayalxSecondaryButton(
+                    text = if (confirmedCoord != null) "Update Pickup Pin (GPS / Map)" else "Confirm Pickup Pin (GPS / Map)",
+                    icon = Icons.Outlined.LocationOn,
+                    onClick = onConfirmPickupPin,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("farmer_confirm_pickup_pin_button")
                 )
             }
         }
@@ -628,8 +685,10 @@ private fun FarmerProductsTab(
 @Composable
 private fun FarmerOrdersTab(
     ordersState: UiState<List<FarmerOrderGroup>>,
+    deliveries: List<DeliveryAssignment>,
     busyGroupIds: Set<String>,
-    onAdvanceStatus: (FarmerOrderGroup, FarmerGroupStatus) -> Unit
+    onAdvanceStatus: (FarmerOrderGroup, FarmerGroupStatus) -> Unit,
+    onOpenLiveTracking: (DeliveryAssignment) -> Unit
 ) {
     var filter by remember { mutableStateOf("ALL") }
     when (ordersState) {
@@ -644,21 +703,18 @@ private fun FarmerOrdersTab(
                     else -> true
                 }
             }
-            Column(modifier = Modifier.fillMaxSize()) {
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    listOf("ALL", "PENDING", "ACTIVE", "COMPLETED").forEach { key ->
-                        item {
-                            FilterChip(
-                                selected = filter == key,
-                                onClick = { filter = key },
-                                label = { Text(key) }
-                            )
-                        }
-                    }
+            val filterOptions = remember {
+                listOf("ALL", "PENDING", "ACTIVE", "COMPLETED").map { key ->
+                    SwiggyPillOption(value = key, label = key.lowercase().replaceFirstChar { it.uppercase() })
                 }
+            }
+            Column(modifier = Modifier.fillMaxSize()) {
+                SwiggySegmentedPillRow(
+                    options = filterOptions,
+                    selected = filter,
+                    onSelect = { filter = it },
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp)
+                )
                 if (filtered.isEmpty()) {
                     Box(Modifier.padding(16.dp)) {
                         VayalxEmptyState(
@@ -672,13 +728,16 @@ private fun FarmerOrdersTab(
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         items(filtered, key = { it.id }) { group ->
+                            val linkedDelivery = deliveries.firstOrNull {
+                                it.groupId == group.id || (!group.deliveryAssignmentId.isNullOrBlank() && it.id == group.deliveryAssignmentId)
+                            }
                             VayalxCard {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Text("Order #${group.orderId.take(8)}", style = MaterialTheme.typography.titleMedium)
+                                    Text("Order #${group.orderId.take(8)}", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
                                     VayalxStatusBadge(
                                         text = group.groupStatus.replace('_', ' '),
                                         tone = when (group.parsedStatus) {
@@ -692,9 +751,32 @@ private fun FarmerOrdersTab(
                                 Spacer(Modifier.height(6.dp))
                                 Text(group.itemsSummary, style = MaterialTheme.typography.bodyMedium)
                                 Spacer(Modifier.height(8.dp))
+                                SwiggyDashedDivider(Modifier.padding(vertical = 4.dp))
                                 VayalxKeyValueRow("Quantity", "${group.totalKg} kg")
                                 VayalxKeyValueRow("Your 100% Product Earnings", formatInr(group.productSubtotal), emphasized = true)
                                 VayalxKeyValueRow("Separate Delivery Allocation", formatInr(group.deliveryAllocation))
+                                if (linkedDelivery != null) {
+                                    Spacer(Modifier.height(6.dp))
+                                    VayalxKeyValueRow(
+                                        label = "Delivery Partner",
+                                        value = linkedDelivery.assignedPartnerName.ifBlank { "Waiting for Partner" },
+                                        monoValue = false
+                                    )
+                                    VayalxKeyValueRow(
+                                        label = "Delivery Stage",
+                                        value = linkedDelivery.parsedStatus.labelEn,
+                                        monoValue = false
+                                    )
+                                    Spacer(Modifier.height(10.dp))
+                                    VayalxSecondaryButton(
+                                        text = "Open Live Delivery Map (OSM)",
+                                        icon = Icons.Outlined.Map,
+                                        onClick = { onOpenLiveTracking(linkedDelivery) },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("farmer_live_map_${linkedDelivery.id}")
+                                    )
+                                }
                                 Spacer(Modifier.height(10.dp))
                                 val isBusy = group.id in busyGroupIds
                                 when (group.parsedStatus) {

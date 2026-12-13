@@ -22,13 +22,19 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.LibraryBooks
 import androidx.compose.material.icons.automirrored.outlined.FactCheck
 import androidx.compose.material.icons.automirrored.outlined.LibraryBooks
+import androidx.compose.material.icons.filled.Dashboard
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.outlined.AccountBalance
 import androidx.compose.material.icons.outlined.AdminPanelSettings
 import androidx.compose.material.icons.outlined.Dashboard
 import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.Map
 import androidx.compose.material.icons.outlined.Payments
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.SupportAgent
@@ -38,8 +44,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
@@ -48,8 +52,6 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -65,11 +67,13 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.data.remote.RazorpayPaymentGateway
+import com.example.domain.model.DeliveryAssignment
 import com.example.domain.model.GovernmentScheme
 import com.example.domain.model.PRE_AUTHORIZED_ADMIN_EMAILS
 import com.example.domain.model.ProductStatus
@@ -79,6 +83,15 @@ import com.example.domain.model.VerificationStatus
 import androidx.compose.foundation.shape.RoundedCornerShape
 import com.example.ui.components.BadgeTone
 import com.example.ui.components.ChartBarPoint
+import com.example.ui.components.SwiggyBottomNavBar
+import com.example.ui.components.SwiggyDashedDivider
+import com.example.ui.components.SwiggyDirectionalTabHost
+import com.example.ui.components.SwiggyHeroMetric
+import com.example.ui.components.SwiggyInvertedHeroCard
+import com.example.ui.components.SwiggyNavDestination
+import com.example.ui.components.SwiggyPillOption
+import com.example.ui.components.SwiggyPortalHeader
+import com.example.ui.components.SwiggySegmentedPillRow
 import com.example.ui.components.VayalxAccountActionSection
 import com.example.ui.components.VayalxAsyncPhoto
 import com.example.ui.components.VayalxBarChart
@@ -88,8 +101,6 @@ import com.example.ui.components.VayalxEmptyState
 import com.example.ui.components.VayalxErrorState
 import com.example.ui.components.VayalxKeyValueRow
 import com.example.ui.components.VayalxKpiCard
-import com.example.ui.components.VayalxLanguageToggle
-import com.example.ui.components.VayalxPortalTopBarTitle
 import com.example.ui.components.VayalxPrimaryButton
 import com.example.ui.components.VayalxSecondaryButton
 import com.example.ui.components.VayalxSectionHeader
@@ -100,12 +111,17 @@ import com.example.ui.components.formatInr
 import com.example.ui.i18n.AppLanguage
 import com.example.ui.i18n.vayalxStrings
 import com.example.ui.theme.VayalxAppThemeMode
+import com.example.ui.tracking.LiveDeliveryTrackingDialog
 
-private enum class AdminTab(val label: String, val icon: ImageVector) {
-    OVERVIEW("Overview", Icons.Outlined.Dashboard),
-    VERIFY("Verify", Icons.Outlined.VerifiedUser),
-    LIBRARY("Library", Icons.AutoMirrored.Outlined.LibraryBooks),
-    SETTINGS("Settings", Icons.Outlined.Settings)
+private enum class AdminTab(
+    val label: String,
+    val selectedIcon: ImageVector,
+    val unselectedIcon: ImageVector
+) {
+    OVERVIEW("Overview", Icons.Filled.Dashboard, Icons.Outlined.Dashboard),
+    VERIFY("Verify", Icons.Filled.VerifiedUser, Icons.Outlined.VerifiedUser),
+    LIBRARY("Library", Icons.AutoMirrored.Filled.LibraryBooks, Icons.AutoMirrored.Outlined.LibraryBooks),
+    SETTINGS("Settings", Icons.Filled.Settings, Icons.Outlined.Settings)
 }
 
 private enum class AdminLibrarySection(val label: String, val icon: ImageVector) {
@@ -135,6 +151,8 @@ fun AdminPortalScreen(
     var selectedTab by remember { mutableIntStateOf(0) }
     var selectedLibrarySection by remember { mutableStateOf(AdminLibrarySection.OPS) }
     var showSchemeDialog by remember { mutableStateOf(false) }
+    var trackedDelivery by remember { mutableStateOf<DeliveryAssignment?>(null) }
+    val allDeliveries by viewModel.deliveries.collectAsStateWithLifecycle()
 
     BackHandler(enabled = selectedTab != 0) {
         selectedTab = 0
@@ -149,51 +167,49 @@ fun AdminPortalScreen(
     }
 
     val tabs = AdminTab.entries
+    val navDestinations = remember {
+        tabs.map { tab ->
+            SwiggyNavDestination(
+                label = tab.label,
+                selectedIcon = tab.selectedIcon,
+                unselectedIcon = tab.unselectedIcon,
+                testTag = "admin_tab_${tab.name.lowercase()}"
+            )
+        }
+    }
+    val libraryOptions = remember {
+        AdminLibrarySection.entries.map { sec ->
+            SwiggyPillOption(
+                value = sec,
+                label = sec.label,
+                icon = sec.icon,
+                testTag = "admin_library_${sec.name.lowercase()}"
+            )
+        }
+    }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val useRail = maxWidth >= 680.dp
         Scaffold(
             snackbarHost = { SnackbarHost(snackbarHostState) },
             containerColor = MaterialTheme.colorScheme.background,
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
             topBar = {
-                TopAppBar(
-                    title = {
-                        VayalxPortalTopBarTitle(
-                            displayName = account.fullName.ifBlank { strings.administrator }
-                        )
-                    },
-                    actions = {
-                        VayalxLanguageToggle(
-                            currentLanguage = language,
-                            onToggle = onLanguageChange,
-                            modifier = Modifier.padding(end = 12.dp)
-                        )
-                    },
-                    colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = MaterialTheme.colorScheme.background
-                    )
+                SwiggyPortalHeader(
+                    title = "Command Centre",
+                    subtitle = account.email.ifBlank { strings.administrator },
+                    leadingTag = "ADMIN",
+                    language = language,
+                    onLanguageChange = onLanguageChange
                 )
             },
             bottomBar = {
                 if (!useRail) {
-                    NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
-                        tabs.forEachIndexed { idx, tab ->
-                            NavigationBarItem(
-                                selected = selectedTab == idx,
-                                onClick = { selectedTab = idx },
-                                icon = { Icon(tab.icon, contentDescription = tab.label) },
-                                label = {
-                                    Text(
-                                        text = tab.label,
-                                        maxLines = 1,
-                                        softWrap = false,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                },
-                                modifier = Modifier.testTag("admin_tab_${tab.name.lowercase()}")
-                            )
-                        }
-                    }
+                    SwiggyBottomNavBar(
+                        destinations = navDestinations,
+                        selectedIndex = selectedTab,
+                        onSelect = { selectedTab = it }
+                    )
                 }
             }
         ) { innerPadding ->
@@ -201,18 +217,25 @@ fun AdminPortalScreen(
                 if (useRail) {
                     NavigationRail(containerColor = MaterialTheme.colorScheme.surface) {
                         tabs.forEachIndexed { idx, tab ->
+                            val selected = selectedTab == idx
                             NavigationRailItem(
-                                selected = selectedTab == idx,
+                                selected = selected,
                                 onClick = { selectedTab = idx },
-                                icon = { Icon(tab.icon, contentDescription = tab.label) },
-                                label = { Text(tab.label, maxLines = 1) }
+                                icon = { Icon(if (selected) tab.selectedIcon else tab.unselectedIcon, contentDescription = tab.label) },
+                                label = { Text(tab.label, maxLines = 1) },
+                                modifier = Modifier.testTag("admin_tab_${tab.name.lowercase()}")
                             )
                         }
                     }
                 }
 
                 Box(modifier = Modifier.weight(1f).fillMaxSize()) {
-                    when (tabs[selectedTab]) {
+                    SwiggyDirectionalTabHost(
+                        targetState = tabs[selectedTab],
+                        indexOf = { it.ordinal },
+                        modifier = Modifier.fillMaxSize()
+                    ) { activeTab ->
+                    when (activeTab) {
                         AdminTab.OVERVIEW -> {
                             val users by viewModel.users.collectAsStateWithLifecycle()
                             val products by viewModel.products.collectAsStateWithLifecycle()
@@ -234,63 +257,39 @@ fun AdminPortalScreen(
                             val pendingEscrowCount = remember(payments) {
                                 payments.count { it.status == "AWAITING_VERIFICATION" || it.status == "AWAITING_GATEWAY_CONFIG" }
                             }
-                            val pendingSettlementInr = remember(settlements) { settlements.filter { it.status == "PENDING" }.sumOf { it.amount } }
                             val gmvInr = remember(orders) { orders.sumOf { it.grandTotal } }
                             val openComplaintsCount = remember(complaints) { complaints.count { it.status != "RESOLVED" } }
                             val pendingRefundsCount = remember(refunds) { refunds.count { it.status == "REQUESTED" } }
 
                             LazyColumn(
-                                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 18.dp),
+                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
                                 verticalArrangement = Arrangement.spacedBy(16.dp)
                             ) {
                                 item {
-                                    VayalxSectionHeader(title = "Overview")
+                                    SwiggyInvertedHeroCard(
+                                        eyebrow = "PLATFORM GMV",
+                                        headline = formatInr(gmvInr),
+                                        subtitle = "${orders.size} total orders · $pendingEscrowCount escrow approvals pending",
+                                        metrics = listOf(
+                                            SwiggyHeroMetric("Farmers", "$farmerCount"),
+                                            SwiggyHeroMetric("Buyers", "$customerCount"),
+                                            SwiggyHeroMetric("Drivers", "$partnerCount"),
+                                            SwiggyHeroMetric("Trips", "$activeDeliveries")
+                                        )
+                                    )
                                 }
                                 item {
-                                    Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                                        VayalxKpiCard(
-                                            label = "Farmers",
-                                            value = "$farmerCount",
-                                            subtitle = "Verified: $verifiedCount",
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                        VayalxKpiCard(
-                                            label = "Customers",
-                                            value = "$customerCount",
-                                            subtitle = "Partners: $partnerCount",
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                    }
-                                }
-                                item {
-                                    Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                         VayalxKpiCard(
                                             label = "Pending Verify",
                                             value = "$pendingCount",
-                                            subtitle = "Awaiting review",
-                                            accentColor = MaterialTheme.colorScheme.tertiary,
+                                            subtitle = "Verified: $verifiedCount",
                                             modifier = Modifier.weight(1f)
                                         )
                                         VayalxKpiCard(
                                             label = "Products",
                                             value = "${products.size}",
-                                            subtitle = "Orders: ${orders.size}",
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                    }
-                                }
-                                item {
-                                    Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                                        VayalxKpiCard(
-                                            label = "Active Trips",
-                                            value = "$activeDeliveries",
-                                            subtitle = "Total jobs: ${deliveries.size}",
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                        VayalxKpiCard(
-                                            label = "Escrow Approvals",
-                                            value = "$pendingEscrowCount",
-                                            subtitle = "GMV: ${formatInr(gmvInr)}",
+                                            subtitle = "Escrow: $pendingEscrowCount",
                                             modifier = Modifier.weight(1f)
                                         )
                                     }
@@ -337,18 +336,18 @@ fun AdminPortalScreen(
                             ) {
                                 item {
                                     VayalxSectionHeader(title = "Verify Users")
-                                    Spacer(Modifier.height(10.dp))
-                                    LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                        listOf("ALL", "FARMER", "CUSTOMER", "DELIVERY_PARTNER", "ADMIN").forEach { r ->
-                                            item {
-                                                FilterChip(
-                                                    selected = roleFilter == r,
-                                                    onClick = { roleFilter = r },
-                                                    label = { Text(r.replace('_', ' ')) }
-                                                )
-                                            }
+                                    Spacer(Modifier.height(6.dp))
+                                    val roleOptions = remember {
+                                        listOf("ALL", "FARMER", "CUSTOMER", "DELIVERY_PARTNER", "ADMIN").map { r ->
+                                            SwiggyPillOption(value = r, label = r.replace('_', ' '))
                                         }
                                     }
+                                    SwiggySegmentedPillRow(
+                                        options = roleOptions,
+                                        selected = roleFilter,
+                                        onSelect = { roleFilter = it },
+                                        contentPadding = PaddingValues(vertical = 6.dp)
+                                    )
                                 }
                                 if (filtered.isEmpty()) {
                                     item {
@@ -416,7 +415,8 @@ fun AdminPortalScreen(
                                                         .clip(RoundedCornerShape(10.dp))
                                                 )
                                             }
-                                            if (u.parsedRole == UserRole.FARMER) {
+                                            if (u.parsedRole == UserRole.FARMER || u.parsedRole == UserRole.DELIVERY_PARTNER) {
+                                                val roleLabel = if (u.parsedRole == UserRole.FARMER) "Farmer" else "Delivery Partner"
                                                 Spacer(Modifier.height(14.dp))
                                                 VayalxDivider()
                                                 Spacer(Modifier.height(10.dp))
@@ -425,7 +425,7 @@ fun AdminPortalScreen(
                                                     horizontalArrangement = Arrangement.SpaceBetween,
                                                     verticalAlignment = Alignment.CenterVertically
                                                 ) {
-                                                    Text("Farmer Bank Account", style = MaterialTheme.typography.labelLarge)
+                                                    Text("$roleLabel Payout Bank Account", style = MaterialTheme.typography.labelLarge)
                                                     val bankTone = when (u.parsedBankVerification) {
                                                         VerificationStatus.VERIFIED -> BadgeTone.VERIFIED
                                                         VerificationStatus.PENDING -> BadgeTone.PENDING
@@ -440,7 +440,10 @@ fun AdminPortalScreen(
                                                     Spacer(Modifier.height(6.dp))
                                                     Text("Holder: ${u.bankAccountHolderName}", style = MaterialTheme.typography.bodySmall)
                                                     Text("Bank: ${u.bankName} · IFSC: ${u.bankIfscCode}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                                    Text("A/C No: ${u.bankAccountNumber}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                    Text("A/C No: ${u.maskedBankAccount}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                    if (!u.bankUpiId.isNullOrBlank()) {
+                                                        Text("UPI ID: ${u.bankUpiId}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                    }
                                                     Spacer(Modifier.height(10.dp))
                                                     val bankBusy = "bank_${u.userId}" in busyIds
                                                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -461,7 +464,7 @@ fun AdminPortalScreen(
                                                 } else {
                                                     Spacer(Modifier.height(4.dp))
                                                     Text(
-                                                        "Farmer has not submitted bank account details yet.",
+                                                        "$roleLabel has not submitted payout bank account details yet.",
                                                         style = MaterialTheme.typography.bodySmall,
                                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                                     )
@@ -527,6 +530,7 @@ fun AdminPortalScreen(
                         }
 
                         AdminTab.LIBRARY -> {
+                            val users by viewModel.users.collectAsStateWithLifecycle()
                             val products by viewModel.products.collectAsStateWithLifecycle()
                             val orders by viewModel.orders.collectAsStateWithLifecycle()
                             val complaints by viewModel.complaints.collectAsStateWithLifecycle()
@@ -537,6 +541,7 @@ fun AdminPortalScreen(
                             val schemes by viewModel.schemes.collectAsStateWithLifecycle()
                             val auditLogs by viewModel.auditLogs.collectAsStateWithLifecycle()
                             val orderMap = remember(orders) { orders.associateBy { it.id } }
+                            val userMap = remember(users) { users.associateBy { it.userId } }
                             val sortedAuditLogs = remember(auditLogs) {
                                 auditLogs.sortedByDescending { it.createdAt?.seconds ?: 0L }
                             }
@@ -547,26 +552,13 @@ fun AdminPortalScreen(
                             ) {
                                 item {
                                     VayalxSectionHeader(title = "Library")
-                                    Spacer(Modifier.height(10.dp))
-                                    LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                        AdminLibrarySection.entries.forEach { sec ->
-                                            item {
-                                                FilterChip(
-                                                    selected = selectedLibrarySection == sec,
-                                                    onClick = { selectedLibrarySection = sec },
-                                                    leadingIcon = {
-                                                        Icon(
-                                                            imageVector = sec.icon,
-                                                            contentDescription = sec.label,
-                                                            modifier = Modifier.size(18.dp)
-                                                        )
-                                                    },
-                                                    label = { Text(sec.label) },
-                                                    modifier = Modifier.testTag("admin_library_${sec.name.lowercase()}")
-                                                )
-                                            }
-                                        }
-                                    }
+                                    Spacer(Modifier.height(6.dp))
+                                    SwiggySegmentedPillRow(
+                                        options = libraryOptions,
+                                        selected = selectedLibrarySection,
+                                        onSelect = { selectedLibrarySection = it },
+                                        contentPadding = PaddingValues(vertical = 6.dp)
+                                    )
                                 }
 
                                 when (selectedLibrarySection) {
@@ -690,6 +682,13 @@ fun AdminPortalScreen(
                                                         style = MaterialTheme.typography.bodySmall,
                                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                                     )
+                                                    Spacer(Modifier.height(10.dp))
+                                                    VayalxSecondaryButton(
+                                                        text = "Inspect Live Map (OSM)",
+                                                        icon = Icons.Outlined.Map,
+                                                        onClick = { trackedDelivery = d },
+                                                        modifier = Modifier.fillMaxWidth().testTag("admin_track_delivery_${d.id}")
+                                                    )
                                                 }
                                             }
                                         }
@@ -734,9 +733,42 @@ fun AdminPortalScreen(
                                                         )
                                                     }
                                                     if (linkedOrder != null) {
+                                                        val orderDeliveries = deliveries.filter { it.orderId == linkedOrder.id }
+                                                        val farmerRecipients = orderDeliveries.mapNotNull { userMap[it.farmerId] }.distinctBy { it.userId }
+                                                        val partnerRecipients = orderDeliveries.mapNotNull { d -> d.assignedPartnerId?.let { userMap[it] } }.distinctBy { it.userId }
                                                         Spacer(Modifier.height(10.dp))
-                                                        VayalxKeyValueRow("Farmer Share", formatInr(linkedOrder.totalProductSubtotal))
+                                                        SwiggyDashedDivider(Modifier.padding(vertical = 4.dp))
+                                                        VayalxKeyValueRow("Farmer Share (100%)", formatInr(linkedOrder.totalProductSubtotal))
                                                         VayalxKeyValueRow("Delivery Partner Share", formatInr(linkedOrder.totalDeliveryAllocation))
+                                                        if (!pay.payerInstrumentSummary.isNullOrBlank() || !pay.paymentMethod.isNullOrBlank()) {
+                                                            VayalxKeyValueRow(
+                                                                label = "Payer Instrument",
+                                                                value = pay.payerInstrumentSummary ?: pay.paymentMethod.orEmpty(),
+                                                                monoValue = false
+                                                            )
+                                                        }
+                                                        if (!pay.billingPhone.isNullOrBlank() || !pay.billingEmail.isNullOrBlank()) {
+                                                            VayalxKeyValueRow(
+                                                                label = "Billing Contact",
+                                                                value = listOfNotNull(pay.billingPhone, pay.billingEmail).joinToString(" · "),
+                                                                monoValue = false
+                                                            )
+                                                        }
+                                                        if (!pay.gatewayOrderId.isNullOrBlank()) {
+                                                            VayalxKeyValueRow("Gateway Ref", pay.gatewayOrderId)
+                                                        }
+                                                        if (farmerRecipients.isNotEmpty()) {
+                                                            val summary = farmerRecipients.joinToString { f ->
+                                                                "${f.fullName.take(16)} (${if (f.hasBankDetails) f.parsedBankVerification.name else "NO BANK"})"
+                                                            }
+                                                            VayalxKeyValueRow("Farmer Bank", summary, monoValue = false)
+                                                        }
+                                                        if (partnerRecipients.isNotEmpty()) {
+                                                            val summary = partnerRecipients.joinToString { p ->
+                                                                "${p.fullName.take(16)} (${if (p.hasBankDetails) p.parsedBankVerification.name else "NO BANK"})"
+                                                            }
+                                                            VayalxKeyValueRow("Partner Bank", summary, monoValue = false)
+                                                        }
                                                     }
                                                     if (!pay.verificationNote.isNullOrBlank()) {
                                                         Spacer(Modifier.height(6.dp))
@@ -1062,15 +1094,32 @@ fun AdminPortalScreen(
                                     }
                                 }
 
-                                // 5. Quick Platform Actions
+                                // 5. Payment Gateway & Quick Platform Actions
                                 item {
                                     VayalxCard {
+                                        Text("4-Party Payment Gateway", style = MaterialTheme.typography.titleMedium)
+                                        Spacer(Modifier.height(8.dp))
                                         VayalxKeyValueRow(
-                                            label = "Razorpay",
-                                            value = if (paymentStatus.isFullyConfigured) "Ready" else "Setup Needed",
+                                            label = "Razorpay Key ID",
+                                            value = if (paymentStatus.keyIdConfigured) "Configured" else "Not Set",
                                             monoValue = false
                                         )
-                                        Spacer(Modifier.height(8.dp))
+                                        VayalxKeyValueRow(
+                                            label = "Escrow Backend API",
+                                            value = if (paymentStatus.backendUrlConfigured) "Connected" else "Manual Admin Escrow",
+                                            monoValue = false
+                                        )
+                                        Spacer(Modifier.height(4.dp))
+                                        Text(
+                                            text = if (paymentStatus.isFullyConfigured) {
+                                                "Live Razorpay gateway and server escrow split API are active."
+                                            } else {
+                                                "Add ${paymentStatus.missingItemsDescription} in AI Studio Secrets for automated live settlement; Admin manual escrow approval remains active."
+                                            },
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        Spacer(Modifier.height(10.dp))
                                         val seedBusy = "seed_schemes" in busyIds
                                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                             VayalxSecondaryButton(
@@ -1101,6 +1150,7 @@ fun AdminPortalScreen(
                             }
                         }
                     }
+                    }
                 }
             }
         }
@@ -1113,6 +1163,15 @@ fun AdminPortalScreen(
                 viewModel.saveScheme(scheme)
                 showSchemeDialog = false
             }
+        )
+    }
+
+    trackedDelivery?.let { selected ->
+        val latest = allDeliveries.firstOrNull { it.id == selected.id } ?: selected
+        LiveDeliveryTrackingDialog(
+            assignment = latest,
+            isDeliveryPartnerControls = false,
+            onDismiss = { trackedDelivery = null }
         )
     }
 }

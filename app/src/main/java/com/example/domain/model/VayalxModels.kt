@@ -164,6 +164,7 @@ data class UserAccount(
     val bankAccountNumber: String? = null,
     val bankIfscCode: String? = null,
     val bankName: String? = null,
+    val bankUpiId: String? = null,
     val bankVerificationStatus: String? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
@@ -176,6 +177,11 @@ data class UserAccount(
             !bankAccountNumber.isNullOrBlank() &&
             !bankIfscCode.isNullOrBlank() &&
             !bankName.isNullOrBlank()
+    val maskedBankAccount: String
+        get() {
+            val digits = bankAccountNumber?.filter { it.isDigit() }.orEmpty()
+            return if (digits.length >= 4) "•••• ${digits.takeLast(4)}" else "Not Set"
+        }
 }
 
 @Keep
@@ -188,6 +194,8 @@ data class FarmerProfile(
     val district: String = "Thanjavur",
     val latitude: Double = 10.7870,
     val longitude: Double = 79.1378,
+    val pickupLocationConfirmed: Boolean = false,
+    val pickupAddressLabel: String? = null,
     val soilType: String = "ALLUVIAL",
     val waterAvailability: String = "ABUNDANT_CANAL",
     val bio: String? = null,
@@ -196,7 +204,12 @@ data class FarmerProfile(
     val photoData: String? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
-)
+) {
+    val confirmedPickupCoord: GeoPointCoord?
+        get() = if (pickupLocationConfirmed) {
+            GeoPointCoord(latitude, longitude).takeIf { it.isValid() }
+        } else null
+}
 
 @Keep
 @IgnoreExtraProperties
@@ -255,6 +268,8 @@ data class OrderRecord(
     val customerName: String = "",
     val deliveryAddress: String = "",
     val district: String = "",
+    val deliveryLatitude: Double? = null,
+    val deliveryLongitude: Double? = null,
     val farmerIds: List<String> = emptyList(),
     val totalProductSubtotal: Double = 0.0,
     val totalDeliveryAllocation: Double = 0.0,
@@ -267,6 +282,10 @@ data class OrderRecord(
 ) {
     val parsedPaymentStatus: PaymentStatus get() = PaymentStatus.fromString(paymentStatus)
     val parsedOrderStatus: OrderStatus get() = OrderStatus.fromString(orderStatus)
+    val confirmedDeliveryCoord: GeoPointCoord?
+        get() = if (deliveryLatitude != null && deliveryLongitude != null) {
+            GeoPointCoord(deliveryLatitude, deliveryLongitude).takeIf { it.isValid() }
+        } else null
 }
 
 @Keep
@@ -280,6 +299,10 @@ data class FarmerOrderGroup(
     val customerName: String = "",
     val district: String = "",
     val deliveryAddress: String = "",
+    val pickupLatitude: Double? = null,
+    val pickupLongitude: Double? = null,
+    val deliveryLatitude: Double? = null,
+    val deliveryLongitude: Double? = null,
     val itemsSummary: String = "",
     val totalKg: Int = 1,
     val appliedRatePerKg: Double = 0.5,
@@ -302,9 +325,13 @@ data class DeliveryAssignment(
     val farmerId: String = "",
     val farmerName: String = "",
     val pickupDistrict: String = "",
+    val pickupLatitude: Double? = null,
+    val pickupLongitude: Double? = null,
     val customerId: String = "",
     val customerName: String = "",
     val dropAddress: String = "",
+    val dropLatitude: Double? = null,
+    val dropLongitude: Double? = null,
     val totalKg: Int = 1,
     val deliveryAllocation: Double = 0.5,
     val assignedPartnerId: String = "",
@@ -316,6 +343,61 @@ data class DeliveryAssignment(
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
     val parsedStatus: DeliveryStatus get() = DeliveryStatus.fromString(status)
+    val confirmedPickupCoord: GeoPointCoord?
+        get() = if (pickupLatitude != null && pickupLongitude != null) {
+            GeoPointCoord(pickupLatitude, pickupLongitude).takeIf { it.isValid() }
+        } else null
+    val confirmedDropCoord: GeoPointCoord?
+        get() = if (dropLatitude != null && dropLongitude != null) {
+            GeoPointCoord(dropLatitude, dropLongitude).takeIf { it.isValid() }
+        } else null
+    val isActiveForLiveTracking: Boolean
+        get() = assignedPartnerId.isNotBlank() &&
+            parsedStatus != DeliveryStatus.WAITING_FOR_ASSIGNMENT &&
+            !parsedStatus.terminal
+}
+
+@Keep
+data class GeoPointCoord(
+    val latitude: Double = 0.0,
+    val longitude: Double = 0.0
+) {
+    fun isValid(): Boolean =
+        latitude.isFinite() &&
+            longitude.isFinite() &&
+            latitude in -90.0..90.0 &&
+            longitude in -180.0..180.0 &&
+            !(latitude == 0.0 && longitude == 0.0)
+}
+
+@Keep
+@IgnoreExtraProperties
+data class LiveDeliveryLocation(
+    @DocumentId val id: String = "",
+    val assignmentId: String = "",
+    val orderId: String = "",
+    val farmerId: String = "",
+    val customerId: String = "",
+    val partnerId: String = "",
+    val partnerName: String = "",
+    val latitude: Double = 0.0,
+    val longitude: Double = 0.0,
+    val accuracyMeters: Double = 0.0,
+    val speedMps: Double = 0.0,
+    val bearingDegrees: Double = 0.0,
+    val deliveryStatus: String = DeliveryStatus.ACCEPTED.name,
+    val active: Boolean = false,
+    val updatedAtMs: Long = 0L,
+    val etaMinutes: Int? = null,
+    val remainingDistanceMeters: Double? = null,
+    val provider: String = "gps",
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    val coord: GeoPointCoord?
+        get() = GeoPointCoord(latitude, longitude).takeIf { it.isValid() }
+
+    val parsedStatus: DeliveryStatus
+        get() = DeliveryStatus.fromString(deliveryStatus)
 }
 
 @Keep
@@ -329,6 +411,10 @@ data class PaymentRecord(
     val gatewayProvider: String = "RAZORPAY",
     val gatewayOrderId: String? = null,
     val gatewayPaymentId: String? = null,
+    val paymentMethod: String? = null,
+    val payerInstrumentSummary: String? = null,
+    val billingPhone: String? = null,
+    val billingEmail: String? = null,
     val status: String = PaymentStatus.AWAITING_GATEWAY_CONFIG.name,
     val verificationNote: String? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,

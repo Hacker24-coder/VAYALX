@@ -254,7 +254,7 @@ describe('VAYALX Firestore Security Rules — Permanent Role Lock, RBAC & Workfl
     await assertFails(db.collection('users').doc('farmer_uid_1').update({ verificationStatus: 'VERIFIED', updatedAt: nowTs() }));
     await assertFails(db.collection('users').doc('farmer_uid_1').update({ bankVerificationStatus: 'VERIFIED', updatedAt: nowTs() }));
 
-    // Farmer CAN submit bank details (status PENDING) and profile updates
+    // Farmer CAN submit bank details + optional UPI ID (status PENDING) and profile updates
     await assertSucceeds(
       db.collection('users').doc('farmer_uid_1').update({
         fullName: 'Selvam N.',
@@ -264,6 +264,7 @@ describe('VAYALX Firestore Security Rules — Permanent Role Lock, RBAC & Workfl
         bankName: 'State Bank of India',
         bankAccountNumber: '123456789012',
         bankIfscCode: 'SBIN0001234',
+        bankUpiId: 'selvam@oksbi',
         bankVerificationStatus: 'PENDING',
         updatedAt: nowTs(),
       })
@@ -552,6 +553,10 @@ describe('VAYALX Firestore Security Rules — Permanent Role Lock, RBAC & Workfl
         amount: 276.0,
         currency: 'INR',
         gatewayProvider: 'RAZORPAY',
+        paymentMethod: 'UPI',
+        payerInstrumentSummary: 'UPI · ananya@okicici',
+        billingPhone: '+919840100001',
+        billingEmail: 'customer1@vayalx.in',
         status: 'AWAITING_GATEWAY_CONFIG',
         verificationNote: 'Awaiting server config',
         createdAt: ts,
@@ -653,6 +658,20 @@ describe('VAYALX Firestore Security Rules — Permanent Role Lock, RBAC & Workfl
     await assertFails(p1Db.collection('users').doc('partner_uid_1').update({ role: 'CUSTOMER', updatedAt: nowTs() }));
     await assertFails(p1Db.collection('users').doc('partner_uid_1').update({ role: 'ADMIN', updatedAt: nowTs() }));
     await assertFails(p1Db.collection('governmentSchemes').get());
+
+    // Delivery Partner CAN submit payout bank account + UPI (PENDING) for Admin verification, cannot self-verify
+    await assertFails(p1Db.collection('users').doc('partner_uid_1').update({ bankVerificationStatus: 'VERIFIED', updatedAt: nowTs() }));
+    await assertSucceeds(
+      p1Db.collection('users').doc('partner_uid_1').update({
+        bankAccountHolderName: 'Vignesh Kumar',
+        bankName: 'Indian Bank',
+        bankAccountNumber: '987654321098',
+        bankIfscCode: 'IDIB000T001',
+        bankUpiId: 'vignesh@okaxis',
+        bankVerificationStatus: 'PENDING',
+        updatedAt: nowTs(),
+      })
+    );
 
     // Farmer advances group PENDING -> ACCEPTED -> PREPARING -> READY_FOR_PICKUP and creates deliveryAssignment
     await assertSucceeds(
@@ -774,6 +793,189 @@ describe('VAYALX Firestore Security Rules — Permanent Role Lock, RBAC & Workfl
       p1Db.collection('deliveryAssignments').doc('assign_1').update({
         status: 'FAILED',
         timeline: ['Tamper'],
+        updatedAt: nowTs(),
+      })
+    );
+  });
+
+  // ==================== 6B. LIVE DELIVERY GPS TRACKING SECURITY RULES ====================
+  it('6b. Enforces strict role-scoped access, coordinate validation, and terminal lock on liveTracking', async () => {
+    const ts = nowTs();
+    const farmerDb = farmerCtx().firestore();
+    const custDb = customerCtx().firestore();
+    const p1Db = partner1Ctx().firestore();
+    const p2Db = partner2Ctx().firestore();
+    const adminDb = adminCtx().firestore();
+
+    // Farmer creates a fresh delivery assignment with confirmed pickup & drop coordinates
+    await assertSucceeds(
+      farmerDb.collection('deliveryAssignments').doc('assign_live_1').set({
+        orderId: 'order_1',
+        groupId: 'group_1',
+        farmerId: 'farmer_uid_1',
+        farmerName: 'Selvam N.',
+        pickupDistrict: 'Thanjavur',
+        pickupLatitude: 10.7870,
+        pickupLongitude: 79.1378,
+        customerId: 'customer_uid_1',
+        customerName: 'Ananya Sundaram',
+        dropAddress: '14 Anna Salai, Chennai',
+        dropLatitude: 13.0604,
+        dropLongitude: 80.2496,
+        totalKg: 4,
+        deliveryAllocation: 4.0,
+        assignedPartnerId: '',
+        assignedPartnerName: '',
+        status: 'WAITING_FOR_ASSIGNMENT',
+        timeline: ['WAITING_FOR_ASSIGNMENT · init'],
+        createdAt: ts,
+        updatedAt: ts,
+      })
+    );
+
+    // Unassigned partner CANNOT create liveTracking while WAITING_FOR_ASSIGNMENT
+    await assertFails(
+      p1Db.collection('liveTracking').doc('assign_live_1').set({
+        assignmentId: 'assign_live_1',
+        orderId: 'order_1',
+        farmerId: 'farmer_uid_1',
+        customerId: 'customer_uid_1',
+        partnerId: 'partner_uid_1',
+        partnerName: 'Vignesh Kumar',
+        deliveryStatus: 'WAITING_FOR_ASSIGNMENT',
+        latitude: 10.7875,
+        longitude: 79.1380,
+        accuracyMeters: 8.5,
+        speedMps: 4.2,
+        bearingDegrees: 90.0,
+        provider: 'gps',
+        active: true,
+        updatedAtMs: 1750000000000,
+        updatedAt: ts,
+      })
+    );
+
+    // Partner 1 claims assign_live_1 -> ACCEPTED
+    await assertSucceeds(
+      p1Db.collection('deliveryAssignments').doc('assign_live_1').update({
+        assignedPartnerId: 'partner_uid_1',
+        assignedPartnerName: 'Vignesh Kumar',
+        status: 'ACCEPTED',
+        timeline: ['WAITING_FOR_ASSIGNMENT · init', 'ACCEPTED by Vignesh Kumar'],
+        updatedAt: nowTs(),
+      })
+    );
+
+    // Invalid coordinates (0,0) or out-of-range latitude are REJECTED
+    await assertFails(
+      p1Db.collection('liveTracking').doc('assign_live_1').set({
+        assignmentId: 'assign_live_1',
+        orderId: 'order_1',
+        farmerId: 'farmer_uid_1',
+        customerId: 'customer_uid_1',
+        partnerId: 'partner_uid_1',
+        partnerName: 'Vignesh Kumar',
+        deliveryStatus: 'ACCEPTED',
+        latitude: 0.0,
+        longitude: 0.0,
+        accuracyMeters: 10.0,
+        speedMps: 0.0,
+        bearingDegrees: 0.0,
+        provider: 'gps',
+        active: true,
+        updatedAtMs: 1750000000000,
+        updatedAt: ts,
+      })
+    );
+    await assertFails(
+      p1Db.collection('liveTracking').doc('assign_live_1').set({
+        assignmentId: 'assign_live_1',
+        orderId: 'order_1',
+        farmerId: 'farmer_uid_1',
+        customerId: 'customer_uid_1',
+        partnerId: 'partner_uid_1',
+        partnerName: 'Vignesh Kumar',
+        deliveryStatus: 'ACCEPTED',
+        latitude: 95.0,
+        longitude: 79.1380,
+        accuracyMeters: 10.0,
+        speedMps: 0.0,
+        bearingDegrees: 0.0,
+        provider: 'gps',
+        active: true,
+        updatedAtMs: 1750000000000,
+        updatedAt: ts,
+      })
+    );
+
+    // Customer, Farmer, and unrelated Partner 2 CANNOT write partner GPS coordinates
+    const validLiveDoc = {
+      assignmentId: 'assign_live_1',
+      orderId: 'order_1',
+      farmerId: 'farmer_uid_1',
+      customerId: 'customer_uid_1',
+      partnerId: 'partner_uid_1',
+      partnerName: 'Vignesh Kumar',
+      deliveryStatus: 'OUT_FOR_DELIVERY',
+      latitude: 10.7881,
+      longitude: 79.1392,
+      accuracyMeters: 7.2,
+      speedMps: 8.5,
+      bearingDegrees: 42.0,
+      provider: 'gps',
+      etaMinutes: 28,
+      remainingDistanceMeters: 11200.0,
+      active: true,
+      updatedAtMs: 1750000001000,
+      updatedAt: ts,
+    };
+    await assertFails(custDb.collection('liveTracking').doc('assign_live_1').set(validLiveDoc));
+    await assertFails(farmerDb.collection('liveTracking').doc('assign_live_1').set(validLiveDoc));
+    await assertFails(p2Db.collection('liveTracking').doc('assign_live_1').set(validLiveDoc));
+
+    // Assigned Partner 1 CAN create live GPS document
+    await assertSucceeds(p1Db.collection('liveTracking').doc('assign_live_1').set(validLiveDoc));
+
+    // Assigned Partner 1, Farmer 1, Customer 1, and Admin CAN read liveTracking/{assignmentId}
+    await assertSucceeds(p1Db.collection('liveTracking').doc('assign_live_1').get());
+    await assertSucceeds(farmerDb.collection('liveTracking').doc('assign_live_1').get());
+    await assertSucceeds(custDb.collection('liveTracking').doc('assign_live_1').get());
+    await assertSucceeds(adminDb.collection('liveTracking').doc('assign_live_1').get());
+
+    // Unrelated Partner 2, Farmer 2, Customer 2 CANNOT read liveTracking/{assignmentId}
+    await assertFails(p2Db.collection('liveTracking').doc('assign_live_1').get());
+    await assertFails(farmer2Ctx().firestore().collection('liveTracking').doc('assign_live_1').get());
+    await assertFails(customer2Ctx().firestore().collection('liveTracking').doc('assign_live_1').get());
+
+    // Assigned Partner 1 CAN update GPS coordinates while active
+    await assertSucceeds(
+      p1Db.collection('liveTracking').doc('assign_live_1').update({
+        latitude: 10.7915,
+        longitude: 79.1440,
+        etaMinutes: 24,
+        remainingDistanceMeters: 9800.0,
+        updatedAtMs: 1750000015000,
+        updatedAt: nowTs(),
+      })
+    );
+
+    // Assigned Partner 1 stops tracking on DELIVERED -> active: false
+    await assertSucceeds(
+      p1Db.collection('liveTracking').doc('assign_live_1').update({
+        deliveryStatus: 'DELIVERED',
+        active: false,
+        updatedAtMs: 1750000090000,
+        updatedAt: nowTs(),
+      })
+    );
+
+    // Once active == false and terminal (DELIVERED), further coordinate writes are BLOCKED
+    await assertFails(
+      p1Db.collection('liveTracking').doc('assign_live_1').update({
+        latitude: 10.7999,
+        longitude: 79.1555,
+        active: true,
+        updatedAtMs: 1750000100000,
         updatedAt: nowTs(),
       })
     );

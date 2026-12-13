@@ -82,7 +82,7 @@ service cloud.firestore {
         data.keys().hasOnly([
           'userId', 'email', 'fullName', 'phone', 'role', 'district', 'verificationStatus',
           'photoData', 'landPhotoData', 'licensePhotoData', 'vehiclePhotoData',
-          'bankAccountHolderName', 'bankAccountNumber', 'bankIfscCode', 'bankName', 'bankVerificationStatus',
+          'bankAccountHolderName', 'bankAccountNumber', 'bankIfscCode', 'bankName', 'bankUpiId', 'bankVerificationStatus',
           'createdAt', 'updatedAt'
         ]) &&
         data.userId is string && isValidId(data.userId) &&
@@ -100,6 +100,7 @@ service cloud.firestore {
         (!('bankAccountNumber' in data) || (data.bankAccountNumber is string && data.bankAccountNumber.size() <= 30)) &&
         (!('bankIfscCode' in data) || (data.bankIfscCode is string && data.bankIfscCode.size() <= 20)) &&
         (!('bankName' in data) || (data.bankName is string && data.bankName.size() <= 80)) &&
+        (!('bankUpiId' in data) || (data.bankUpiId is string && data.bankUpiId.size() <= 100)) &&
         (!('bankVerificationStatus' in data) || data.bankVerificationStatus in ['PENDING', 'VERIFIED', 'REJECTED']) &&
         isValidTimestamp(data.createdAt) &&
         isValidTimestamp(data.updatedAt);
@@ -110,7 +111,7 @@ service cloud.firestore {
         data.keys().hasOnly([
           'userId', 'email', 'fullName', 'phone', 'role', 'district', 'verificationStatus',
           'photoData', 'landPhotoData', 'licensePhotoData', 'vehiclePhotoData',
-          'bankAccountHolderName', 'bankAccountNumber', 'bankIfscCode', 'bankName', 'bankVerificationStatus',
+          'bankAccountHolderName', 'bankAccountNumber', 'bankIfscCode', 'bankName', 'bankUpiId', 'bankVerificationStatus',
           'createdAt', 'updatedAt'
         ]) &&
         data.userId is string && isValidId(data.userId) &&
@@ -128,6 +129,7 @@ service cloud.firestore {
         (!('bankAccountNumber' in data) || (data.bankAccountNumber is string && data.bankAccountNumber.size() <= 30)) &&
         (!('bankIfscCode' in data) || (data.bankIfscCode is string && data.bankIfscCode.size() <= 20)) &&
         (!('bankName' in data) || (data.bankName is string && data.bankName.size() <= 80)) &&
+        (!('bankUpiId' in data) || (data.bankUpiId is string && data.bankUpiId.size() <= 100)) &&
         (!('bankVerificationStatus' in data) || data.bankVerificationStatus in ['PENDING', 'VERIFIED', 'REJECTED']) &&
         isValidTimestamp(data.createdAt) &&
         isValidTimestamp(data.updatedAt);
@@ -145,13 +147,15 @@ service cloud.firestore {
 
     function isValidFarmerProfile(data) {
       return data.keys().hasAll(['farmerId', 'farmerName', 'farmName', 'district', 'latitude', 'longitude', 'soilType', 'waterAvailability', 'verified', 'status', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['farmerId', 'farmerName', 'farmName', 'district', 'latitude', 'longitude', 'soilType', 'waterAvailability', 'bio', 'verified', 'status', 'photoData', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['farmerId', 'farmerName', 'farmName', 'district', 'latitude', 'longitude', 'pickupLocationConfirmed', 'pickupAddressLabel', 'soilType', 'waterAvailability', 'bio', 'verified', 'status', 'photoData', 'createdAt', 'updatedAt']) &&
         data.farmerId is string && isValidId(data.farmerId) &&
         data.farmerName is string && data.farmerName.size() >= 2 && data.farmerName.size() <= 80 &&
         data.farmName is string && data.farmName.size() >= 2 && data.farmName.size() <= 100 &&
         data.district is string && data.district.size() >= 2 && data.district.size() <= 60 &&
         data.latitude is number && data.latitude >= -90 && data.latitude <= 90 &&
         data.longitude is number && data.longitude >= -180 && data.longitude <= 180 &&
+        (!('pickupLocationConfirmed' in data) || data.pickupLocationConfirmed is bool) &&
+        (!('pickupAddressLabel' in data) || (data.pickupAddressLabel is string && data.pickupAddressLabel.size() <= 200)) &&
         data.soilType is string && data.soilType.size() >= 2 && data.soilType.size() <= 40 &&
         data.waterAvailability is string && data.waterAvailability.size() >= 2 && data.waterAvailability.size() <= 40 &&
         (!('bio' in data) || (data.bio is string && data.bio.size() <= 400)) &&
@@ -197,11 +201,13 @@ service cloud.firestore {
 
     function isValidOrder(data) {
       return data.keys().hasAll(['customerId', 'customerName', 'deliveryAddress', 'district', 'farmerIds', 'totalProductSubtotal', 'totalDeliveryAllocation', 'grandTotal', 'paymentStatus', 'orderStatus', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['customerId', 'customerName', 'deliveryAddress', 'district', 'farmerIds', 'totalProductSubtotal', 'totalDeliveryAllocation', 'grandTotal', 'paymentStatus', 'orderStatus', 'cancellationReason', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['customerId', 'customerName', 'deliveryAddress', 'district', 'deliveryLatitude', 'deliveryLongitude', 'farmerIds', 'totalProductSubtotal', 'totalDeliveryAllocation', 'grandTotal', 'paymentStatus', 'orderStatus', 'cancellationReason', 'createdAt', 'updatedAt']) &&
         data.customerId is string && isValidId(data.customerId) &&
         data.customerName is string && data.customerName.size() >= 2 && data.customerName.size() <= 80 &&
         data.deliveryAddress is string && data.deliveryAddress.size() >= 5 && data.deliveryAddress.size() <= 300 &&
         data.district is string && data.district.size() >= 2 && data.district.size() <= 60 &&
+        (!('deliveryLatitude' in data) || (data.deliveryLatitude is number && data.deliveryLatitude >= -90 && data.deliveryLatitude <= 90)) &&
+        (!('deliveryLongitude' in data) || (data.deliveryLongitude is number && data.deliveryLongitude >= -180 && data.deliveryLongitude <= 180)) &&
         data.farmerIds is list && data.farmerIds.size() >= 1 && data.farmerIds.size() <= 20 && data.farmerIds[0] is string &&
         data.totalProductSubtotal is number && data.totalProductSubtotal > 0 &&
         data.totalDeliveryAllocation is number && data.totalDeliveryAllocation >= 0.5 &&
@@ -215,7 +221,7 @@ service cloud.firestore {
 
     function isValidFarmerOrderGroup(data) {
       return data.keys().hasAll(['orderId', 'farmerId', 'farmerName', 'customerId', 'customerName', 'district', 'deliveryAddress', 'itemsSummary', 'totalKg', 'appliedRatePerKg', 'deliveryAllocation', 'productSubtotal', 'groupStatus', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['orderId', 'farmerId', 'farmerName', 'customerId', 'customerName', 'district', 'deliveryAddress', 'itemsSummary', 'totalKg', 'appliedRatePerKg', 'deliveryAllocation', 'productSubtotal', 'groupStatus', 'deliveryAssignmentId', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['orderId', 'farmerId', 'farmerName', 'customerId', 'customerName', 'district', 'deliveryAddress', 'pickupLatitude', 'pickupLongitude', 'deliveryLatitude', 'deliveryLongitude', 'itemsSummary', 'totalKg', 'appliedRatePerKg', 'deliveryAllocation', 'productSubtotal', 'groupStatus', 'deliveryAssignmentId', 'createdAt', 'updatedAt']) &&
         data.orderId is string && isValidId(data.orderId) &&
         data.farmerId is string && isValidId(data.farmerId) &&
         data.farmerName is string && data.farmerName.size() >= 2 && data.farmerName.size() <= 80 &&
@@ -223,6 +229,10 @@ service cloud.firestore {
         data.customerName is string && data.customerName.size() >= 2 && data.customerName.size() <= 80 &&
         data.district is string && data.district.size() >= 2 && data.district.size() <= 60 &&
         data.deliveryAddress is string && data.deliveryAddress.size() >= 5 && data.deliveryAddress.size() <= 300 &&
+        (!('pickupLatitude' in data) || (data.pickupLatitude is number && data.pickupLatitude >= -90 && data.pickupLatitude <= 90)) &&
+        (!('pickupLongitude' in data) || (data.pickupLongitude is number && data.pickupLongitude >= -180 && data.pickupLongitude <= 180)) &&
+        (!('deliveryLatitude' in data) || (data.deliveryLatitude is number && data.deliveryLatitude >= -90 && data.deliveryLatitude <= 90)) &&
+        (!('deliveryLongitude' in data) || (data.deliveryLongitude is number && data.deliveryLongitude >= -180 && data.deliveryLongitude <= 180)) &&
         data.itemsSummary is string && data.itemsSummary.size() >= 2 && data.itemsSummary.size() <= 1000 &&
         data.totalKg is int && data.totalKg >= 1 && data.totalKg <= 100000 &&
         data.appliedRatePerKg in [0.5, 1, 1.0, 1.5] &&
@@ -236,15 +246,19 @@ service cloud.firestore {
 
     function isValidDeliveryAssignment(data) {
       return data.keys().hasAll(['orderId', 'groupId', 'farmerId', 'farmerName', 'pickupDistrict', 'customerId', 'customerName', 'dropAddress', 'totalKg', 'deliveryAllocation', 'assignedPartnerId', 'assignedPartnerName', 'status', 'timeline', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['orderId', 'groupId', 'farmerId', 'farmerName', 'pickupDistrict', 'customerId', 'customerName', 'dropAddress', 'totalKg', 'deliveryAllocation', 'assignedPartnerId', 'assignedPartnerName', 'status', 'failureReason', 'timeline', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['orderId', 'groupId', 'farmerId', 'farmerName', 'pickupDistrict', 'pickupLatitude', 'pickupLongitude', 'customerId', 'customerName', 'dropAddress', 'dropLatitude', 'dropLongitude', 'totalKg', 'deliveryAllocation', 'assignedPartnerId', 'assignedPartnerName', 'status', 'failureReason', 'timeline', 'createdAt', 'updatedAt']) &&
         data.orderId is string && isValidId(data.orderId) &&
         data.groupId is string && isValidId(data.groupId) &&
         data.farmerId is string && isValidId(data.farmerId) &&
         data.farmerName is string && data.farmerName.size() >= 2 && data.farmerName.size() <= 80 &&
         data.pickupDistrict is string && data.pickupDistrict.size() >= 2 && data.pickupDistrict.size() <= 60 &&
+        (!('pickupLatitude' in data) || (data.pickupLatitude is number && data.pickupLatitude >= -90 && data.pickupLatitude <= 90)) &&
+        (!('pickupLongitude' in data) || (data.pickupLongitude is number && data.pickupLongitude >= -180 && data.pickupLongitude <= 180)) &&
         data.customerId is string && isValidId(data.customerId) &&
         data.customerName is string && data.customerName.size() >= 2 && data.customerName.size() <= 80 &&
         data.dropAddress is string && data.dropAddress.size() >= 5 && data.dropAddress.size() <= 300 &&
+        (!('dropLatitude' in data) || (data.dropLatitude is number && data.dropLatitude >= -90 && data.dropLatitude <= 90)) &&
+        (!('dropLongitude' in data) || (data.dropLongitude is number && data.dropLongitude >= -180 && data.dropLongitude <= 180)) &&
         data.totalKg is int && data.totalKg >= 1 &&
         data.deliveryAllocation is number && data.deliveryAllocation >= 0.5 &&
         data.assignedPartnerId is string && data.assignedPartnerId.size() <= 128 &&
@@ -256,9 +270,42 @@ service cloud.firestore {
         isValidTimestamp(data.updatedAt);
     }
 
+    function isValidLiveDeliveryLocation(data) {
+      return data.keys().hasAll(['assignmentId', 'orderId', 'farmerId', 'customerId', 'partnerId', 'latitude', 'longitude', 'deliveryStatus', 'active', 'updatedAtMs', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'assignmentId', 'orderId', 'farmerId', 'customerId', 'partnerId', 'partnerName',
+          'latitude', 'longitude', 'accuracyMeters', 'speedMps', 'bearingDegrees',
+          'deliveryStatus', 'active', 'updatedAtMs', 'etaMinutes', 'remainingDistanceMeters',
+          'provider', 'updatedAt'
+        ]) &&
+        data.assignmentId is string && isValidId(data.assignmentId) &&
+        data.orderId is string && isValidId(data.orderId) &&
+        data.farmerId is string && isValidId(data.farmerId) &&
+        data.customerId is string && isValidId(data.customerId) &&
+        data.partnerId is string && isValidId(data.partnerId) &&
+        (!('partnerName' in data) || (data.partnerName is string && data.partnerName.size() <= 80)) &&
+        data.latitude is number && data.latitude >= -90 && data.latitude <= 90 &&
+        data.longitude is number && data.longitude >= -180 && data.longitude <= 180 &&
+        !(data.latitude == 0 && data.longitude == 0) &&
+        (!('accuracyMeters' in data) || (data.accuracyMeters is number && data.accuracyMeters >= 0 && data.accuracyMeters <= 10000)) &&
+        (!('speedMps' in data) || (data.speedMps is number && data.speedMps >= 0 && data.speedMps <= 120)) &&
+        (!('bearingDegrees' in data) || (data.bearingDegrees is number && data.bearingDegrees >= 0 && data.bearingDegrees <= 360)) &&
+        data.deliveryStatus in ['ASSIGNED', 'ACCEPTED', 'REACHED_FARMER', 'PICKED_UP', 'OUT_FOR_DELIVERY', 'DELIVERED', 'FAILED', 'CANCELLED'] &&
+        data.active is bool &&
+        data.updatedAtMs is int && data.updatedAtMs > 0 &&
+        (!('etaMinutes' in data) || (data.etaMinutes is int && data.etaMinutes >= 0 && data.etaMinutes <= 10000)) &&
+        (!('remainingDistanceMeters' in data) || (data.remainingDistanceMeters is number && data.remainingDistanceMeters >= 0 && data.remainingDistanceMeters <= 5000000)) &&
+        (!('provider' in data) || (data.provider is string && data.provider.size() <= 24)) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
     function isValidPaymentRecord(data) {
       return data.keys().hasAll(['orderId', 'customerId', 'amount', 'currency', 'gatewayProvider', 'status', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['orderId', 'customerId', 'amount', 'currency', 'gatewayProvider', 'gatewayOrderId', 'gatewayPaymentId', 'status', 'verificationNote', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'orderId', 'customerId', 'amount', 'currency', 'gatewayProvider',
+          'gatewayOrderId', 'gatewayPaymentId', 'paymentMethod', 'payerInstrumentSummary',
+          'billingPhone', 'billingEmail', 'status', 'verificationNote', 'createdAt', 'updatedAt'
+        ]) &&
         data.orderId is string && isValidId(data.orderId) &&
         data.customerId is string && isValidId(data.customerId) &&
         data.amount is number && data.amount > 0 &&
@@ -266,6 +313,10 @@ service cloud.firestore {
         data.gatewayProvider is string && data.gatewayProvider.size() >= 2 && data.gatewayProvider.size() <= 40 &&
         (!('gatewayOrderId' in data) || (data.gatewayOrderId is string && data.gatewayOrderId.size() <= 128)) &&
         (!('gatewayPaymentId' in data) || (data.gatewayPaymentId is string && data.gatewayPaymentId.size() <= 128)) &&
+        (!('paymentMethod' in data) || data.paymentMethod in ['UPI', 'CARD', 'NET_BANKING']) &&
+        (!('payerInstrumentSummary' in data) || (data.payerInstrumentSummary is string && data.payerInstrumentSummary.size() <= 120)) &&
+        (!('billingPhone' in data) || (data.billingPhone is string && data.billingPhone.size() <= 20)) &&
+        (!('billingEmail' in data) || (data.billingEmail is string && data.billingEmail.size() <= 120)) &&
         data.status in ['AWAITING_GATEWAY_CONFIG', 'AWAITING_VERIFICATION', 'VERIFIED_PAID', 'FAILED', 'REFUND_REQUESTED', 'REFUNDED'] &&
         (!('verificationNote' in data) || (data.verificationNote is string && data.verificationNote.size() <= 300)) &&
         isValidTimestamp(data.createdAt) &&
@@ -421,7 +472,7 @@ service cloud.firestore {
             incoming().diff(existing()).affectedKeys().hasOnly([
               'fullName', 'phone', 'district', 'photoData',
               'landPhotoData', 'licensePhotoData', 'vehiclePhotoData',
-              'bankAccountHolderName', 'bankAccountNumber', 'bankIfscCode', 'bankName', 'bankVerificationStatus',
+              'bankAccountHolderName', 'bankAccountNumber', 'bankIfscCode', 'bankName', 'bankUpiId', 'bankVerificationStatus',
               'updatedAt'
             ])
           ) ||
@@ -475,7 +526,7 @@ service cloud.firestore {
             request.auth.uid == farmerId &&
             isFarmer() &&
             incoming().verified == existing().verified &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['farmerName', 'farmName', 'district', 'latitude', 'longitude', 'soilType', 'waterAvailability', 'bio', 'photoData', 'status', 'updatedAt'])
+            incoming().diff(existing()).affectedKeys().hasOnly(['farmerName', 'farmName', 'district', 'latitude', 'longitude', 'pickupLocationConfirmed', 'pickupAddressLabel', 'soilType', 'waterAvailability', 'bio', 'photoData', 'status', 'updatedAt'])
           ) ||
           (
             isAdmin() &&
@@ -842,6 +893,59 @@ service cloud.firestore {
       allow list: if isAdmin();
       allow create: if isAdmin() && isValidId(logId) && incoming().actorId == request.auth.uid && isValidAuditLog(incoming());
       allow update, delete: if false;
+    }
+
+    // 16. LIVE DELIVERY TRACKING (Assigned Partner writes real GPS; Farmer, Customer, Partner, Admin read)
+    match /liveTracking/{assignmentId} {
+      allow get: if isSignedIn() && isValidId(assignmentId) && (
+        resource.data.farmerId == request.auth.uid ||
+        resource.data.customerId == request.auth.uid ||
+        resource.data.partnerId == request.auth.uid ||
+        isAdmin()
+      );
+      allow list: if isSignedIn() && (
+        resource.data.farmerId == request.auth.uid ||
+        resource.data.customerId == request.auth.uid ||
+        resource.data.partnerId == request.auth.uid ||
+        isAdmin()
+      );
+
+      allow create: if isSignedIn() &&
+        isValidId(assignmentId) &&
+        isValidLiveDeliveryLocation(incoming()) &&
+        isDeliveryPartner() &&
+        incoming().assignmentId == assignmentId &&
+        incoming().partnerId == request.auth.uid &&
+        exists(/databases/$(database)/documents/deliveryAssignments/$(assignmentId)) &&
+        get(/databases/$(database)/documents/deliveryAssignments/$(assignmentId)).data.assignedPartnerId == request.auth.uid &&
+        get(/databases/$(database)/documents/deliveryAssignments/$(assignmentId)).data.farmerId == incoming().farmerId &&
+        get(/databases/$(database)/documents/deliveryAssignments/$(assignmentId)).data.customerId == incoming().customerId &&
+        get(/databases/$(database)/documents/deliveryAssignments/$(assignmentId)).data.orderId == incoming().orderId &&
+        !(get(/databases/$(database)/documents/deliveryAssignments/$(assignmentId)).data.status in ['WAITING_FOR_ASSIGNMENT', 'DELIVERED', 'FAILED', 'CANCELLED']);
+
+      allow update: if isSignedIn() &&
+        isValidId(assignmentId) &&
+        isValidLiveDeliveryLocation(incoming()) &&
+        incoming().assignmentId == existing().assignmentId &&
+        incoming().orderId == existing().orderId &&
+        incoming().farmerId == existing().farmerId &&
+        incoming().customerId == existing().customerId &&
+        incoming().partnerId == existing().partnerId &&
+        (
+          (
+            isDeliveryPartner() &&
+            existing().partnerId == request.auth.uid &&
+            !(existing().active == false && existing().deliveryStatus in ['DELIVERED', 'FAILED', 'CANCELLED']) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'latitude', 'longitude', 'accuracyMeters', 'speedMps', 'bearingDegrees',
+              'deliveryStatus', 'active', 'updatedAtMs', 'etaMinutes', 'remainingDistanceMeters',
+              'provider', 'partnerName', 'updatedAt'
+            ])
+          ) ||
+          isAdmin()
+        );
+
+      allow delete: if false;
     }
   }
 }

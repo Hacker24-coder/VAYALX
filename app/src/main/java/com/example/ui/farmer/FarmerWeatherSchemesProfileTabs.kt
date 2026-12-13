@@ -78,6 +78,7 @@ import com.example.ui.components.VayalxThemeSelectorCard
 import com.example.ui.components.formatInr
 import com.example.ui.i18n.AppLanguage
 import com.example.ui.i18n.vayalxStrings
+import com.example.ui.payment.PayoutBankAccountCard
 import com.example.ui.theme.LocalVayalxColors
 import com.example.ui.theme.VayalxAppThemeMode
 import kotlinx.coroutines.launch
@@ -400,7 +401,7 @@ fun FarmerProfileEarningsTab(
     themeMode: VayalxAppThemeMode,
     onThemeChange: (VayalxAppThemeMode) -> Unit,
     onUploadLandPhoto: (String) -> Unit,
-    onSubmitBankDetails: (holderName: String, bankName: String, accountNumber: String, ifscCode: String) -> Unit,
+    onSubmitBankDetails: (holderName: String, bankName: String, accountNumber: String, ifscCode: String, upiId: String?) -> Unit,
     deleteMyDataBusy: Boolean,
     onDeleteMyData: () -> Unit,
     onSignOut: () -> Unit
@@ -416,13 +417,6 @@ fun FarmerProfileEarningsTab(
     var district by remember(profile?.district) { mutableStateOf(profile?.district ?: account.district) }
     var bio by remember(profile?.bio) { mutableStateOf(profile?.bio ?: "") }
     var photoData by remember { mutableStateOf(account.photoData) }
-
-    // Farmer Bank Account Details (Verified by Admin)
-    var bankHolderName by remember(account.bankAccountHolderName) { mutableStateOf(account.bankAccountHolderName ?: account.fullName) }
-    var bankName by remember(account.bankName) { mutableStateOf(account.bankName ?: "") }
-    var bankAccountNumber by remember(account.bankAccountNumber) { mutableStateOf(account.bankAccountNumber ?: "") }
-    var bankIfscCode by remember(account.bankIfscCode) { mutableStateOf(account.bankIfscCode ?: "") }
-    var bankFormMessage by remember { mutableStateOf<String?>(null) }
     var showComplaintDialog by remember { mutableStateOf(false) }
 
     val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
@@ -468,64 +462,15 @@ fun FarmerProfileEarningsTab(
             }
         }
 
-        // Bank Account Details Card (Admin Verified)
+        // Bank Account Details Card (Compulsory & Admin Verified)
         item {
-            VayalxCard {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("Bank Account (Admin Verified)", style = MaterialTheme.typography.titleMedium)
-                    val bankTone = when (account.parsedBankVerification) {
-                        VerificationStatus.VERIFIED -> BadgeTone.VERIFIED
-                        VerificationStatus.PENDING -> BadgeTone.PENDING
-                        VerificationStatus.REJECTED -> BadgeTone.ERROR
-                    }
-                    VayalxStatusBadge(
-                        text = if (account.hasBankDetails) account.parsedBankVerification.name else "REQUIRED",
-                        tone = if (account.hasBankDetails) bankTone else BadgeTone.ERROR
-                    )
-                }
-                Spacer(Modifier.height(12.dp))
-                VayalxTextField(value = bankHolderName, onValueChange = { bankHolderName = it; bankFormMessage = null }, label = "Account Holder Name")
-                Spacer(Modifier.height(10.dp))
-                VayalxTextField(value = bankName, onValueChange = { bankName = it; bankFormMessage = null }, label = "Bank Name")
-                Spacer(Modifier.height(10.dp))
-                VayalxTextField(
-                    value = bankAccountNumber,
-                    onValueChange = { bankAccountNumber = it.filter { ch -> ch.isDigit() }.take(24); bankFormMessage = null },
-                    label = "Account Number",
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
-                )
-                Spacer(Modifier.height(10.dp))
-                VayalxTextField(
-                    value = bankIfscCode,
-                    onValueChange = { bankIfscCode = it.uppercase().take(16); bankFormMessage = null },
-                    label = "IFSC Code"
-                )
-                if (!bankFormMessage.isNullOrBlank()) {
-                    Spacer(Modifier.height(8.dp))
-                    Text(bankFormMessage!!, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                Spacer(Modifier.height(14.dp))
-                VayalxPrimaryButton(
-                    text = "Submit Bank Details for Verification",
-                    onClick = {
-                        when {
-                            bankHolderName.trim().length < 2 -> bankFormMessage = "Enter account holder name."
-                            bankName.trim().length < 2 -> bankFormMessage = "Enter bank name."
-                            bankAccountNumber.trim().length < 6 -> bankFormMessage = "Enter valid account number."
-                            bankIfscCode.trim().length < 6 -> bankFormMessage = "Enter valid IFSC code."
-                            else -> {
-                                bankFormMessage = null
-                                onSubmitBankDetails(bankHolderName, bankName, bankAccountNumber, bankIfscCode)
-                            }
-                        }
-                    },
-                    modifier = Modifier.fillMaxWidth().testTag("farmer_submit_bank_button")
-                )
-            }
+            PayoutBankAccountCard(
+                title = "Farmer Payout Bank Account",
+                subtitle = "100% produce subtotal is split to this Admin-verified account",
+                account = account,
+                submitButtonTestTag = "farmer_submit_bank_button",
+                onSubmitBankDetails = onSubmitBankDetails
+            )
         }
 
         // Land Verification Photo
@@ -582,8 +527,8 @@ fun FarmerProfileEarningsTab(
                             soil = SoilType.fromString(profile?.soilType),
                             water = WaterAvailability.fromString(profile?.waterAvailability),
                             bio = bio,
-                            upiOrBank = payout?.primaryValue ?: bankAccountNumber,
-                            ifscOrBranch = payout?.secondaryValue ?: bankIfscCode,
+                            upiOrBank = payout?.primaryValue ?: account.bankAccountNumber.orEmpty(),
+                            ifscOrBranch = payout?.secondaryValue ?: account.bankIfscCode.orEmpty(),
                             photoData = photoData
                         )
                     },

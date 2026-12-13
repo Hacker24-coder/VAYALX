@@ -14,8 +14,16 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Eco
+import androidx.compose.material.icons.outlined.GridView
+import androidx.compose.material.icons.outlined.LocationOn
+import androidx.compose.runtime.mutableStateOf
 import com.example.domain.model.Product
 import com.example.ui.auth.PermanentOccupationOnboardingScreen
+import com.example.ui.components.SwiggyCategoryBubbleItem
+import com.example.ui.components.SwiggyCategoryBubbleStrip
+import com.example.ui.components.SwiggyFloatingCartBar
 import com.example.ui.components.VayalxAccountActionSection
 import com.example.ui.components.ZeptoCustomerProductCard
 import com.example.ui.customer.OrderConfirmationCartView
@@ -180,7 +188,7 @@ class VayalxQaRegressionRobolectricTest {
     }
 
     @Test
-    fun onboarding_validates10DigitPhoneAndGatesDualOtpAndHidesAdministrator() {
+    fun onboarding_validates10DigitPhoneAndGatesRealOtpAndHidesAdministrator() {
         composeTestRule.setContent {
             VayalxTheme(themeMode = VayalxAppThemeMode.WHITE) {
                 CompositionLocalProvider(LocalVayalxStrings provides stringsFor(AppLanguage.ENGLISH)) {
@@ -192,7 +200,7 @@ class VayalxQaRegressionRobolectricTest {
                         errorMessage = null,
                         language = AppLanguage.ENGLISH,
                         onLanguageChange = {},
-                        onSubmitRegistration = { _, _, _, _, _, _, _, _, _, _, _, _ -> },
+                        onSubmitRegistration = { _, _, _, _, _, _, _, _, _, _, _, _, _ -> },
                         onSignOut = {}
                     )
                 }
@@ -206,15 +214,25 @@ class VayalxQaRegressionRobolectricTest {
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithText("Please enter a valid mobile number (at least 10 digits).").assertIsDisplayed()
 
-        // Add 2 more digits -> advances to Dual OTP step
+        // Add 2 more digits -> advances to Real OTP Verification step (Phone SMS OR Email ID, either compulsory)
         composeTestRule.onNodeWithTag("register_phone_input").performTextInput("10")
         composeTestRule.onNodeWithTag("onboarding_next_step_1").performScrollTo().performClick()
         composeTestRule.waitForIdle()
 
-        // Continue to Occupation is disabled until BOTH Email and Mobile OTPs are verified
+        // Continue to Occupation is disabled until EITHER Phone SMS OTP OR Email ID is verified
         composeTestRule.onNodeWithTag("onboarding_next_step_otp").performScrollTo().assertIsNotEnabled()
-        composeTestRule.onNodeWithTag("send_email_otp_button").performScrollTo().assertIsEnabled()
-        composeTestRule.onNodeWithTag("send_phone_otp_button").performScrollTo().assertIsEnabled()
+        composeTestRule.onNodeWithTag("otp_channel_phone").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("otp_channel_email").performScrollTo().assertIsDisplayed()
+
+        // Switch to Email ID channel -> verified Google email allows direct progression without sending SMS OTP
+        composeTestRule.onNodeWithTag("otp_channel_email").performScrollTo().performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("proceed_verified_email_button").performScrollTo().performClick()
+        composeTestRule.waitForIdle()
+
+        // Now Continue to Occupation is enabled and opens Step 2
+        composeTestRule.onNodeWithTag("onboarding_next_step_otp").performScrollTo().assertIsEnabled().performClick()
+        composeTestRule.waitForIdle()
 
         // Administrator role option must not exist during onboarding
         assertEquals(0, composeTestRule.onAllNodesWithText("Administrator").fetchSemanticsNodes().size)
@@ -241,5 +259,59 @@ class VayalxQaRegressionRobolectricTest {
         composeTestRule.waitForIdle()
         assertFalse(submitted)
         composeTestRule.onNodeWithText("Please enter a subject (at least 3 characters).").assertIsDisplayed()
+    }
+
+    @Test
+    fun swiggyFloatingCartBar_displaysSummaryAndOpensCartOnTap() {
+        var viewCartClicks = 0
+        composeTestRule.setContent {
+            VayalxTheme(themeMode = VayalxAppThemeMode.WHITE) {
+                SwiggyFloatingCartBar(
+                    visible = true,
+                    itemCount = 2,
+                    totalKg = 5,
+                    grandTotalInr = 325.0,
+                    onViewCart = { viewCartClicks += 1 }
+                )
+            }
+        }
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("floating_view_cart_bar").assertIsDisplayed()
+        composeTestRule.onNodeWithText("2 Items · 5 kg").assertIsDisplayed()
+        composeTestRule.onNodeWithText("View Cart").assertIsDisplayed()
+
+        composeTestRule.onNodeWithTag("floating_view_cart_bar").performClick()
+        composeTestRule.waitForIdle()
+        assertEquals(1, viewCartClicks)
+    }
+
+    @Test
+    fun swiggyCategoryBubbleStrip_selectsCategoryCleanly() {
+        var selected by mutableStateOf("ALL")
+        val bubbles = listOf(
+            SwiggyCategoryBubbleItem("ALL", "All", Icons.Outlined.GridView),
+            SwiggyCategoryBubbleItem("NEARBY", "Nearby", Icons.Outlined.LocationOn),
+            SwiggyCategoryBubbleItem("VEGETABLES", "Vegetables", Icons.Outlined.Eco)
+        )
+
+        composeTestRule.setContent {
+            VayalxTheme(themeMode = VayalxAppThemeMode.BLACK) {
+                SwiggyCategoryBubbleStrip(
+                    items = bubbles,
+                    selectedKey = selected,
+                    onSelect = { selected = it }
+                )
+            }
+        }
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("category_bubble_vegetables").assertIsDisplayed().performClick()
+        composeTestRule.waitForIdle()
+        assertEquals("VEGETABLES", selected)
+
+        composeTestRule.onNodeWithTag("category_bubble_nearby").assertIsDisplayed().performClick()
+        composeTestRule.waitForIdle()
+        assertEquals("NEARBY", selected)
     }
 }

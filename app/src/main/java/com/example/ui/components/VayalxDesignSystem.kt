@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -16,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -247,8 +249,10 @@ fun VayalxPhotoUploadBox(
 }
 
 /**
- * Zepto / Blinkit-style rectangular product card for 2-column side-by-side grid (Customer Marketplace).
- * Displays rectangular image, product name, price per kg, and direct +1 / -1 kg cart stepper.
+ * Swiggy Instamart-style editorial monochrome 2-column produce card (Customer Marketplace).
+ * Features framed produce photography, stock pill overlay, and Swiggy's signature floating
+ * overlapping ADD / [- N kg +] pill anchored cleanly across the bottom edge of the image frame
+ * with an isolated hit target so stepper taps never misfire into the product detail modal.
  */
 @Composable
 fun ZeptoCustomerProductCard(
@@ -270,143 +274,191 @@ fun ZeptoCustomerProductCard(
         modifier = modifier
             .fillMaxWidth()
             .testTag("product_card_${product.id}"),
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(20.dp),
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, semantic.hairlineBorder),
-        shadowElevation = 0.dp
+        shadowElevation = semantic.cardElevation
     ) {
         Column(
             modifier = Modifier.padding(10.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            // Only photo + product info open the detail dialog; keeps ADD / +/- taps 100% isolated
+            // Image box + Swiggy floating overlapping ADD / [- N kg +] pill
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 16.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(1.04f)
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable(onClick = onCardClick)
+                ) {
+                    VayalxAsyncPhoto(
+                        base64 = product.imageData,
+                        contentDescription = product.name,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                    // Subtle monochrome stock badge on top-left
+                    Surface(
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(7.dp),
+                        shape = RoundedCornerShape(999.dp),
+                        color = Color(0xD90A0A0A)
+                    ) {
+                        Text(
+                            text = if (product.availableKg > 0) "${product.availableKg}kg left" else "OUT",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                            maxLines = 1
+                        )
+                    }
+                }
+
+                // Isolated Swiggy floating ADD / [- N kg +] pill overlapping bottom edge of photo
+                SwiggyStepperMorph(
+                    targetState = cartQtyKg > 0,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .offset(y = 16.dp)
+                        .fillMaxWidth(0.88f)
+                ) { inCart ->
+                    if (!inCart) {
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 38.dp)
+                                .swiggyPressScale(0.95f)
+                                .testTag("add_product_${product.id}")
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable(enabled = product.availableKg > 0, onClick = onIncrementKg),
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (product.availableKg > 0) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.surfaceVariant,
+                            border = BorderStroke(
+                                width = 1.5.dp,
+                                color = if (product.availableKg > 0) MaterialTheme.colorScheme.primary else semantic.hairlineBorder
+                            ),
+                            shadowElevation = 3.dp
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 8.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = if (product.availableKg > 0) "ADD" else "SOLD OUT",
+                                    style = MaterialTheme.typography.labelLarge.copy(
+                                        fontWeight = FontWeight.ExtraBold
+                                    ),
+                                    color = if (product.availableKg > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    } else {
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 38.dp),
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.primary,
+                            shadowElevation = 4.dp
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 38.dp)
+                                        .testTag("dec_product_${product.id}")
+                                        .clickable(onClick = onDecrementKg),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Remove,
+                                        contentDescription = "Decrease 1 kg",
+                                        tint = MaterialTheme.colorScheme.onPrimary,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                                Text(
+                                    text = "$cartQtyKg kg",
+                                    style = MaterialTheme.typography.labelLarge.copy(
+                                        fontFamily = MonoFontFamily,
+                                        fontWeight = FontWeight.ExtraBold
+                                    ),
+                                    color = MaterialTheme.colorScheme.onPrimary,
+                                    maxLines = 1
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 38.dp)
+                                        .testTag("inc_product_${product.id}")
+                                        .clickable(onClick = onIncrementKg),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Add,
+                                        contentDescription = "Increase 1 kg",
+                                        tint = MaterialTheme.colorScheme.onPrimary,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Product info section (tapping opens product details & reviews)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(10.dp))
-                    .clickable(onClick = onCardClick),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                    .clickable(onClick = onCardClick)
+                    .padding(horizontal = 2.dp, vertical = 2.dp),
+                verticalArrangement = Arrangement.spacedBy(3.dp)
             ) {
-                VayalxAsyncPhoto(
-                    base64 = product.imageData,
-                    contentDescription = product.name,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .aspectRatio(1.08f)
-                        .clip(RoundedCornerShape(10.dp))
+                Text(
+                    text = product.name,
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
-
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(
-                        text = product.name,
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = "1 kg · ${product.availableKg} kg left",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = "₹$formattedPrice/kg",
-                        style = MaterialTheme.typography.titleMedium.copy(
-                            fontFamily = MonoFontFamily,
-                            fontWeight = FontWeight.Bold
-                        ),
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1
-                    )
-                }
-            }
-
-            if (cartQtyKg <= 0) {
-                Surface(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 42.dp)
-                        .testTag("add_product_${product.id}")
-                        .clip(RoundedCornerShape(10.dp))
-                        .clickable(enabled = product.availableKg > 0, onClick = onIncrementKg),
-                    shape = RoundedCornerShape(10.dp),
-                    color = if (product.availableKg > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant
-                ) {
-                    Box(
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = if (product.availableKg > 0) "ADD" else "OUT OF STOCK",
-                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                            color = if (product.availableKg > 0) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1
-                        )
-                    }
-                }
-            } else {
-                Surface(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 42.dp),
-                    shape = RoundedCornerShape(10.dp),
-                    color = MaterialTheme.colorScheme.primary
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = 42.dp)
-                                .testTag("dec_product_${product.id}")
-                                .clickable(onClick = onDecrementKg),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Remove,
-                                contentDescription = "Decrease 1 kg",
-                                tint = MaterialTheme.colorScheme.onPrimary,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                        Text(
-                            text = "$cartQtyKg kg",
-                            style = MaterialTheme.typography.labelLarge.copy(
-                                fontFamily = MonoFontFamily,
-                                fontWeight = FontWeight.Bold
-                            ),
-                            color = MaterialTheme.colorScheme.onPrimary,
-                            maxLines = 1
-                        )
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = 42.dp)
-                                .testTag("inc_product_${product.id}")
-                                .clickable(onClick = onIncrementKg),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Add,
-                                contentDescription = "Increase 1 kg",
-                                tint = MaterialTheme.colorScheme.onPrimary,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                    }
-                }
+                Text(
+                    text = "${product.district.ifBlank { "Tamil Nadu" }} · 1 kg",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = "₹$formattedPrice/kg",
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontFamily = MonoFontFamily,
+                        fontWeight = FontWeight.ExtraBold
+                    ),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1
+                )
             }
         }
     }
 }
 
 /**
- * Zepto / Blinkit-style rectangular product card for 2-column side-by-side grid (Farmer Products).
+ * Swiggy Partner-style editorial monochrome 2-column produce card (Farmer Products).
  */
 @Composable
 fun ZeptoFarmerProductCard(
@@ -416,31 +468,55 @@ fun ZeptoFarmerProductCard(
     modifier: Modifier = Modifier
 ) {
     val semantic = LocalVayalxColors.current
+    val formattedPrice = if (product.pricePerKg % 1.0 == 0.0) {
+        product.pricePerKg.toInt().toString()
+    } else {
+        String.format(Locale.US, "%.0f", product.pricePerKg)
+    }
     Surface(
         modifier = modifier
             .fillMaxWidth()
             .testTag("farmer_product_card_${product.id}")
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(20.dp))
             .clickable(onClick = onEdit),
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(20.dp),
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, semantic.hairlineBorder),
-        shadowElevation = 0.dp
+        shadowElevation = semantic.cardElevation
     ) {
         Column(
             modifier = Modifier.padding(10.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            VayalxAsyncPhoto(
-                base64 = product.imageData,
-                contentDescription = product.name,
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .aspectRatio(1.08f)
-                    .clip(RoundedCornerShape(10.dp))
-            )
+                    .aspectRatio(1.06f)
+                    .clip(RoundedCornerShape(14.dp))
+            ) {
+                VayalxAsyncPhoto(
+                    base64 = product.imageData,
+                    contentDescription = product.name,
+                    modifier = Modifier.fillMaxSize()
+                )
+                Surface(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(7.dp),
+                    shape = RoundedCornerShape(999.dp),
+                    color = Color(0xD90A0A0A)
+                ) {
+                    Text(
+                        text = "${product.availableKg} kg",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                        maxLines = 1
+                    )
+                }
+            }
 
-            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
                     text = product.name,
                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
@@ -449,8 +525,8 @@ fun ZeptoFarmerProductCard(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = "${product.availableKg} kg · ${product.status}",
-                    style = MaterialTheme.typography.bodySmall,
+                    text = product.status,
+                    style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -463,21 +539,21 @@ fun ZeptoFarmerProductCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "₹${if (product.pricePerKg % 1.0 == 0.0) product.pricePerKg.toInt().toString() else String.format(Locale.US, "%.0f", product.pricePerKg)}/kg",
+                    text = "₹$formattedPrice/kg",
                     style = MaterialTheme.typography.titleSmall.copy(
                         fontFamily = MonoFontFamily,
-                        fontWeight = FontWeight.Bold
+                        fontWeight = FontWeight.ExtraBold
                     ),
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Surface(
                         modifier = Modifier
-                            .size(32.dp)
-                            .clip(RoundedCornerShape(8.dp))
+                            .size(34.dp)
+                            .clip(RoundedCornerShape(10.dp))
                             .clickable(onClick = onEdit),
-                        shape = RoundedCornerShape(8.dp),
+                        shape = RoundedCornerShape(10.dp),
                         color = MaterialTheme.colorScheme.surfaceVariant
                     ) {
                         Box(contentAlignment = Alignment.Center) {
@@ -491,10 +567,10 @@ fun ZeptoFarmerProductCard(
                     }
                     Surface(
                         modifier = Modifier
-                            .size(32.dp)
-                            .clip(RoundedCornerShape(8.dp))
+                            .size(34.dp)
+                            .clip(RoundedCornerShape(10.dp))
                             .clickable(onClick = onDelete),
-                        shape = RoundedCornerShape(8.dp),
+                        shape = RoundedCornerShape(10.dp),
                         color = MaterialTheme.colorScheme.surfaceVariant
                     ) {
                         Box(contentAlignment = Alignment.Center) {
@@ -673,11 +749,18 @@ fun VayalxCard(
     content: @Composable ColumnScope.() -> Unit
 ) {
     val semantic = LocalVayalxColors.current
-    val shape = MaterialTheme.shapes.medium
-    val clickableMod = if (onClick != null) modifier.clip(shape).clickable(onClick = onClick) else modifier
+    val shape = RoundedCornerShape(20.dp)
+    val clickableMod = if (onClick != null) {
+        modifier
+            .swiggyPressScale(0.985f)
+            .clip(shape)
+            .clickable(onClick = onClick)
+    } else {
+        modifier
+    }
 
     Surface(
-        modifier = clickableMod,
+        modifier = clickableMod.animateContentSize(),
         shape = shape,
         color = containerColor,
         border = BorderStroke(1.dp, semantic.hairlineBorder),
@@ -795,10 +878,12 @@ fun VayalxPrimaryButton(
     Button(
         onClick = onClick,
         enabled = enabled && !loading,
-        modifier = modifier.heightIn(min = 48.dp),
-        shape = RoundedCornerShape(12.dp),
+        modifier = modifier
+            .heightIn(min = 50.dp)
+            .then(if (enabled && !loading) Modifier.swiggyPressScale(0.98f) else Modifier),
+        shape = RoundedCornerShape(14.dp),
         colors = ButtonDefaults.buttonColors(containerColor = containerColor),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)
+        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 13.dp)
     ) {
         if (loading) {
             CircularProgressIndicator(
@@ -813,7 +898,7 @@ fun VayalxPrimaryButton(
         }
         Text(
             text = text,
-            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
@@ -831,10 +916,12 @@ fun VayalxSecondaryButton(
     OutlinedButton(
         onClick = onClick,
         enabled = enabled,
-        modifier = modifier.heightIn(min = 48.dp),
-        shape = RoundedCornerShape(12.dp),
-        border = BorderStroke(1.dp, LocalVayalxColors.current.hairlineBorder),
-        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp)
+        modifier = modifier
+            .heightIn(min = 50.dp)
+            .then(if (enabled) Modifier.swiggyPressScale(0.98f) else Modifier),
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(1.2.dp, LocalVayalxColors.current.hairlineBorder),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 13.dp)
     ) {
         if (icon != null) {
             Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp))

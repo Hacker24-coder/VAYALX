@@ -84,7 +84,8 @@ class SessionViewModel(
         bankAccountHolderName: String? = null,
         bankAccountNumber: String? = null,
         bankIfscCode: String? = null,
-        bankName: String? = null
+        bankName: String? = null,
+        bankUpiId: String? = null
     ) {
         viewModelScope.launch {
             _registrationBusy.value = true
@@ -101,7 +102,8 @@ class SessionViewModel(
                 bankAccountHolderName = bankAccountHolderName,
                 bankAccountNumber = bankAccountNumber,
                 bankIfscCode = bankIfscCode,
-                bankName = bankName
+                bankName = bankName,
+                bankUpiId = bankUpiId
             )
             _registrationBusy.value = false
             res.onFailure { err ->
@@ -115,6 +117,7 @@ class SessionViewModel(
         bankName: String,
         accountNumber: String,
         ifscCode: String,
+        upiId: String? = null,
         onResult: (Result<Unit>) -> Unit = {}
     ) {
         viewModelScope.launch {
@@ -122,7 +125,8 @@ class SessionViewModel(
                 accountHolderName = accountHolderName,
                 bankName = bankName,
                 accountNumber = accountNumber,
-                ifscCode = ifscCode
+                ifscCode = ifscCode,
+                upiId = upiId
             )
             onResult(res)
         }

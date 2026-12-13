@@ -1,6 +1,8 @@
 package com.example.ui.theme
 
 import android.content.Context
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
@@ -9,6 +11,7 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.Dp
@@ -69,6 +72,8 @@ data class VayalxSemanticColors(
     val infoBg: Color,
     val infoFg: Color,
     val subtleSurface: Color,
+    val invertedSurface: Color,
+    val invertedOnSurface: Color,
     val cardElevation: Dp,
     val isDark: Boolean
 )
@@ -84,7 +89,9 @@ private val WhiteSemanticColors = VayalxSemanticColors(
     infoBg = LightInfoBg,
     infoFg = LightInfoFg,
     subtleSurface = WhiteSurfaceMuted,
-    cardElevation = 0.dp,
+    invertedSurface = WhiteAccent,
+    invertedOnSurface = PureWhite,
+    cardElevation = 1.dp,
     isDark = false
 )
 
@@ -99,93 +106,123 @@ private val BlackSemanticColors = VayalxSemanticColors(
     infoBg = DarkInfoBg,
     infoFg = DarkInfoFg,
     subtleSurface = BlackSurfaceMuted,
+    invertedSurface = BlackAccent,
+    invertedOnSurface = PureBlack,
     cardElevation = 0.dp,
     isDark = true
 )
 
 val LocalVayalxColors = staticCompositionLocalOf { WhiteSemanticColors }
 
-private val WhiteColorScheme = lightColorScheme(
-    primary = WhiteAccent,
-    onPrimary = PureWhite,
-    primaryContainer = WhiteAccentContainer,
-    onPrimaryContainer = WhiteInk,
-    secondary = WhiteAccent,
-    onSecondary = PureWhite,
-    secondaryContainer = WhiteSurfaceMuted,
-    onSecondaryContainer = WhiteInk,
-    tertiary = WhiteInkSecondary,
-    onTertiary = PureWhite,
-    tertiaryContainer = WhiteSurfaceMuted,
-    onTertiaryContainer = WhiteInk,
-    background = PureWhite,
-    onBackground = WhiteInk,
-    surface = WhiteSurface,
-    onSurface = WhiteInk,
-    surfaceVariant = WhiteSurfaceMuted,
-    onSurfaceVariant = WhiteInkSecondary,
-    surfaceContainerLowest = PureWhite,
-    surfaceContainerLow = PureWhite,
-    surfaceContainer = WhiteSurfaceMuted,
-    surfaceContainerHigh = WhiteSurfaceHigh,
-    outline = WhiteBorder,
-    outlineVariant = WhiteBorder,
-    error = WhiteAccent,
-    onError = PureWhite,
-    errorContainer = LightErrorBg,
-    onErrorContainer = LightErrorFg
-)
-
-private val BlackColorScheme = darkColorScheme(
-    primary = BlackAccent,
-    onPrimary = PureBlack,
-    primaryContainer = BlackAccentContainer,
-    onPrimaryContainer = BlackInk,
-    secondary = BlackAccent,
-    onSecondary = PureBlack,
-    secondaryContainer = BlackSurfaceMuted,
-    onSecondaryContainer = BlackInk,
-    tertiary = BlackInkSecondary,
-    onTertiary = PureBlack,
-    tertiaryContainer = BlackSurfaceMuted,
-    onTertiaryContainer = BlackInk,
-    background = PureBlack,
-    onBackground = BlackInk,
-    surface = BlackSurface,
-    onSurface = BlackInk,
-    surfaceVariant = BlackSurfaceMuted,
-    onSurfaceVariant = BlackInkSecondary,
-    surfaceContainerLowest = PureBlack,
-    surfaceContainerLow = BlackSurface,
-    surfaceContainer = BlackSurfaceMuted,
-    surfaceContainerHigh = BlackSurfaceHigh,
-    outline = BlackBorder,
-    outlineVariant = BlackBorder,
-    error = BlackAccent,
-    onError = PureBlack,
-    errorContainer = DarkErrorBg,
-    onErrorContainer = DarkErrorFg
-)
-
 val VayalxShapes = Shapes(
-    extraSmall = RoundedCornerShape(8.dp),
-    small = RoundedCornerShape(10.dp),
-    medium = RoundedCornerShape(14.dp),
-    large = RoundedCornerShape(18.dp),
-    extraLarge = RoundedCornerShape(22.dp)
+    extraSmall = RoundedCornerShape(10.dp),
+    small = RoundedCornerShape(14.dp),
+    medium = RoundedCornerShape(18.dp),
+    large = RoundedCornerShape(22.dp),
+    extraLarge = RoundedCornerShape(28.dp)
 )
+
+@Composable
+private fun animColor(target: Color): Color {
+    val color by animateColorAsState(
+        targetValue = target,
+        animationSpec = tween(durationMillis = 240),
+        label = "theme_color_transition"
+    )
+    return color
+}
 
 @Composable
 fun VayalxTheme(
     themeMode: VayalxAppThemeMode = VayalxAppThemeMode.WHITE,
     content: @Composable () -> Unit
 ) {
-    val (colorScheme, semantic) = when (themeMode) {
-        VayalxAppThemeMode.WHITE -> WhiteColorScheme to WhiteSemanticColors
-        VayalxAppThemeMode.BLACK -> BlackColorScheme to BlackSemanticColors
+    val isDark = themeMode.isDark
+    val targetSemantic = if (isDark) BlackSemanticColors else WhiteSemanticColors
+
+    val bg = animColor(if (isDark) BlackCanvas else WhiteCanvas)
+    val surface = animColor(if (isDark) BlackSurface else WhiteSurface)
+    val surfaceVariant = animColor(if (isDark) BlackSurfaceMuted else WhiteSurfaceMuted)
+    val surfaceHigh = animColor(if (isDark) BlackSurfaceHigh else WhiteSurfaceHigh)
+    val primary = animColor(if (isDark) BlackAccent else WhiteAccent)
+    val onPrimary = animColor(if (isDark) PureBlack else PureWhite)
+    val onBg = animColor(if (isDark) BlackInk else WhiteInk)
+    val onSecondaryInk = animColor(if (isDark) BlackInkSecondary else WhiteInkSecondary)
+    val border = animColor(if (isDark) BlackBorder else WhiteBorder)
+    val accentContainer = animColor(if (isDark) BlackAccentContainer else WhiteAccentContainer)
+
+    val colorScheme = if (isDark) {
+        darkColorScheme(
+            primary = primary,
+            onPrimary = onPrimary,
+            primaryContainer = accentContainer,
+            onPrimaryContainer = onBg,
+            secondary = primary,
+            onSecondary = onPrimary,
+            secondaryContainer = surfaceVariant,
+            onSecondaryContainer = onBg,
+            tertiary = onSecondaryInk,
+            onTertiary = onPrimary,
+            tertiaryContainer = surfaceVariant,
+            onTertiaryContainer = onBg,
+            background = bg,
+            onBackground = onBg,
+            surface = surface,
+            onSurface = onBg,
+            surfaceVariant = surfaceVariant,
+            onSurfaceVariant = onSecondaryInk,
+            surfaceContainerLowest = bg,
+            surfaceContainerLow = surface,
+            surfaceContainer = surfaceVariant,
+            surfaceContainerHigh = surfaceHigh,
+            outline = border,
+            outlineVariant = border,
+            error = primary,
+            onError = onPrimary,
+            errorContainer = DarkErrorBg,
+            onErrorContainer = DarkErrorFg
+        )
+    } else {
+        lightColorScheme(
+            primary = primary,
+            onPrimary = onPrimary,
+            primaryContainer = accentContainer,
+            onPrimaryContainer = onBg,
+            secondary = primary,
+            onSecondary = onPrimary,
+            secondaryContainer = surfaceVariant,
+            onSecondaryContainer = onBg,
+            tertiary = onSecondaryInk,
+            onTertiary = onPrimary,
+            tertiaryContainer = surfaceVariant,
+            onTertiaryContainer = onBg,
+            background = bg,
+            onBackground = onBg,
+            surface = surface,
+            onSurface = onBg,
+            surfaceVariant = surfaceVariant,
+            onSurfaceVariant = onSecondaryInk,
+            surfaceContainerLowest = surface,
+            surfaceContainerLow = surface,
+            surfaceContainer = surfaceVariant,
+            surfaceContainerHigh = surfaceHigh,
+            outline = border,
+            outlineVariant = border,
+            error = primary,
+            onError = onPrimary,
+            errorContainer = LightErrorBg,
+            onErrorContainer = LightErrorFg
+        )
     }
 
-    CompositionLocalProvider(LocalVayalxColors provides semantic) {
+    val animatedSemantic = targetSemantic.copy(
+        hairlineBorder = border,
+        subtleSurface = surfaceVariant,
+        invertedSurface = primary,
+        invertedOnSurface = onPrimary
+    )
+
+    CompositionLocalProvider(LocalVayalxColors provides animatedSemantic) {
         MaterialTheme(
             colorScheme = colorScheme,
             typography = VayalxTypography,

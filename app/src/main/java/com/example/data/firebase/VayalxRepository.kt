@@ -4,8 +4,12 @@ import android.content.Context
 import com.example.R
 import com.example.data.catalog.OfficialSchemesCatalog
 import com.example.data.remote.RazorpayPaymentGateway
+import com.example.data.remote.SplitRecipientInstruction
+import com.example.domain.engine.CustomerCheckoutPaymentDetails
 import com.example.domain.engine.DeliveryPricingEngine
 import com.example.domain.engine.DeliveryWorkflowEngine
+import com.example.domain.engine.PaymentValidationEngine
+import com.example.domain.engine.PayoutBankDetailsInput
 import com.example.domain.model.AuditLogRecord
 import com.example.domain.model.isPreAuthorizedAdminEmail
 import com.example.domain.model.CartItem
@@ -15,6 +19,7 @@ import com.example.domain.model.DeliveryStatus
 import com.example.domain.model.FarmerGroupStatus
 import com.example.domain.model.FarmerOrderGroup
 import com.example.domain.model.FarmerProfile
+import com.example.domain.model.GeoPointCoord
 import com.example.domain.model.GovernmentScheme
 import com.example.domain.model.LedgerEntry
 import com.example.domain.model.NotificationItem
@@ -165,7 +170,8 @@ class VayalxRepository(
         bankAccountHolderName: String? = null,
         bankAccountNumber: String? = null,
         bankIfscCode: String? = null,
-        bankName: String? = null
+        bankName: String? = null,
+        bankUpiId: String? = null
     ): Result<UserAccount> {
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
         val email = auth.currentUser?.email ?: return Result.failure(IllegalStateException("Verified email required"))
@@ -177,22 +183,25 @@ class VayalxRepository(
             require(district.trim().length in 2..60) { "Select a valid Tamil Nadu district." }
             if (role == UserRole.FARMER) {
                 require(!landPhotoData.isNullOrBlank()) { "Please upload a land verification photo to register as a Farmer." }
-                require(!bankAccountHolderName.isNullOrBlank() && bankAccountHolderName.trim().length >= 2) {
-                    "Please enter the bank account holder name."
-                }
-                require(!bankName.isNullOrBlank() && bankName.trim().length >= 2) {
-                    "Please enter your bank name."
-                }
-                require(!bankAccountNumber.isNullOrBlank() && bankAccountNumber.trim().length in 6..30) {
-                    "Please enter a valid bank account number."
-                }
-                require(!bankIfscCode.isNullOrBlank() && bankIfscCode.trim().length in 6..20) {
-                    "Please enter a valid IFSC code."
-                }
             }
             if (role == UserRole.DELIVERY_PARTNER) {
                 require(!licensePhotoData.isNullOrBlank()) { "Please upload your driving license photo." }
                 require(!vehiclePhotoData.isNullOrBlank()) { "Please upload a photo of your delivery vehicle." }
+            }
+            if (role == UserRole.FARMER || role == UserRole.DELIVERY_PARTNER) {
+                val bankValidation = PaymentValidationEngine.validatePayoutBankDetails(
+                    PayoutBankDetailsInput(
+                        accountHolderName = bankAccountHolderName.orEmpty(),
+                        bankName = bankName.orEmpty(),
+                        accountNumber = bankAccountNumber.orEmpty(),
+                        confirmAccountNumber = bankAccountNumber.orEmpty(),
+                        ifscCode = bankIfscCode.orEmpty(),
+                        upiId = bankUpiId.orEmpty()
+                    )
+                )
+                require(bankValidation.isValid) {
+                    bankValidation.firstError ?: "Please enter valid bank payout details."
+                }
             }
 
             val isPreAuthorizedAdmin =
@@ -231,11 +240,14 @@ class VayalxRepository(
             if (!vehiclePhotoData.isNullOrBlank()) {
                 userPayload["vehiclePhotoData"] = vehiclePhotoData
             }
-            if (role == UserRole.FARMER) {
+            if (role == UserRole.FARMER || role == UserRole.DELIVERY_PARTNER) {
                 userPayload["bankAccountHolderName"] = bankAccountHolderName!!.trim().take(80)
                 userPayload["bankAccountNumber"] = bankAccountNumber!!.trim().take(30)
                 userPayload["bankIfscCode"] = bankIfscCode!!.trim().uppercase(Locale.US).take(20)
                 userPayload["bankName"] = bankName!!.trim().take(80)
+                if (!bankUpiId.isNullOrBlank()) {
+                    userPayload["bankUpiId"] = bankUpiId.trim().lowercase(Locale.US).take(100)
+                }
                 userPayload["bankVerificationStatus"] = VerificationStatus.PENDING.name
             }
             db.collection("users").document(uid).set(userPayload).await()
@@ -280,7 +292,8 @@ class VayalxRepository(
                     bankAccountNumber = bankAccountNumber?.trim(),
                     bankIfscCode = bankIfscCode?.trim()?.uppercase(Locale.US),
                     bankName = bankName?.trim(),
-                    bankVerificationStatus = if (role == UserRole.FARMER) VerificationStatus.PENDING.name else null
+                    bankUpiId = bankUpiId?.trim()?.lowercase(Locale.US)?.takeIf { it.isNotBlank() },
+                    bankVerificationStatus = if (role == UserRole.FARMER || role == UserRole.DELIVERY_PARTNER) VerificationStatus.PENDING.name else null
                 )
             )
         } catch (e: CancellationException) {
@@ -295,25 +308,37 @@ class VayalxRepository(
         accountHolderName: String,
         bankName: String,
         accountNumber: String,
-        ifscCode: String
+        ifscCode: String,
+        upiId: String? = null
     ): Result<Unit> {
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
         val path = "users/$uid"
         return try {
-            require(accountHolderName.trim().length in 2..80) { "Enter account holder name (2–80 chars)." }
-            require(bankName.trim().length in 2..80) { "Enter bank name (2–80 chars)." }
-            require(accountNumber.trim().length in 6..30) { "Enter a valid bank account number." }
-            require(ifscCode.trim().length in 6..20) { "Enter a valid IFSC code." }
-            db.collection("users").document(uid).update(
-                mapOf(
-                    "bankAccountHolderName" to accountHolderName.trim().take(80),
-                    "bankName" to bankName.trim().take(80),
-                    "bankAccountNumber" to accountNumber.trim().take(30),
-                    "bankIfscCode" to ifscCode.trim().uppercase(Locale.US).take(20),
-                    "bankVerificationStatus" to VerificationStatus.PENDING.name,
-                    "updatedAt" to FieldValue.serverTimestamp()
+            val validation = PaymentValidationEngine.validatePayoutBankDetails(
+                PayoutBankDetailsInput(
+                    accountHolderName = accountHolderName,
+                    bankName = bankName,
+                    accountNumber = accountNumber,
+                    confirmAccountNumber = accountNumber,
+                    ifscCode = ifscCode,
+                    upiId = upiId.orEmpty()
                 )
-            ).await()
+            )
+            require(validation.isValid) {
+                validation.firstError ?: "Please enter valid bank account details."
+            }
+            val updates = mutableMapOf<String, Any>(
+                "bankAccountHolderName" to accountHolderName.trim().take(80),
+                "bankName" to bankName.trim().take(80),
+                "bankAccountNumber" to accountNumber.trim().take(30),
+                "bankIfscCode" to ifscCode.trim().uppercase(Locale.US).take(20),
+                "bankVerificationStatus" to VerificationStatus.PENDING.name,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (!upiId.isNullOrBlank()) {
+                updates["bankUpiId"] = upiId.trim().lowercase(Locale.US).take(100)
+            }
+            db.collection("users").document(uid).update(updates).await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -465,17 +490,23 @@ class VayalxRepository(
         val path = "farmerProfiles/$uid"
         return try {
             val loc = TamilNaduDistricts.findOrDefault(district)
+            val existingSnap = runCatching {
+                db.collection("farmerProfiles").document(uid).get().await()
+            }.getOrNull()
+            val alreadyConfirmedPin = existingSnap?.getBoolean("pickupLocationConfirmed") == true
             val updates = mutableMapOf<String, Any>(
                 "farmerName" to farmerName.trim().take(80),
                 "farmName" to farmName.trim().take(100),
                 "district" to loc.name,
-                "latitude" to loc.latitude,
-                "longitude" to loc.longitude,
                 "soilType" to soilType,
                 "waterAvailability" to waterAvailability,
                 "bio" to bio.trim().take(400),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
+            if (!alreadyConfirmedPin) {
+                updates["latitude"] = loc.latitude
+                updates["longitude"] = loc.longitude
+            }
             if (!photoData.isNullOrBlank()) {
                 updates["photoData"] = photoData
             }
@@ -488,6 +519,40 @@ class VayalxRepository(
             Result.failure(e)
         }
     }
+
+    suspend fun updateFarmerPickupLocation(
+        coord: GeoPointCoord,
+        addressLabel: String? = null
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
+        val path = "farmerProfiles/$uid"
+        return try {
+            require(coord.isValid()) { "Please confirm a valid pickup coordinate on the map or via GPS." }
+            val updates = mutableMapOf<String, Any>(
+                "latitude" to coord.latitude,
+                "longitude" to coord.longitude,
+                "pickupLocationConfirmed" to true,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (!addressLabel.isNullOrBlank()) {
+                updates["pickupAddressLabel"] = addressLabel.trim().take(200)
+            }
+            db.collection("farmerProfiles").document(uid).update(updates).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    fun observeFarmerDeliveries(farmerUid: String): Flow<List<DeliveryAssignment>> =
+        observeQuery(
+            path = "deliveryAssignments",
+            query = db.collection("deliveryAssignments").whereEqualTo("farmerId", farmerUid),
+            clazz = DeliveryAssignment::class.java
+        )
 
     fun observeFarmerProducts(farmerId: String): Flow<List<Product>> =
         observeQuery(
@@ -614,7 +679,16 @@ class VayalxRepository(
 
                 val assignmentRef = db.collection("deliveryAssignments").document()
                 val timeLabel = SimpleDateFormat("dd MMM HH:mm", Locale.US).format(Date())
-                val assignmentPayload = mapOf(
+                val farmerProfileSnap = runCatching {
+                    db.collection("farmerProfiles").document(group.farmerId).get().await()
+                }.getOrNull()
+                val profileConfirmed = farmerProfileSnap?.getBoolean("pickupLocationConfirmed") == true
+                val confirmedPickupLat = group.pickupLatitude
+                    ?: if (profileConfirmed) farmerProfileSnap?.getDouble("latitude") else null
+                val confirmedPickupLng = group.pickupLongitude
+                    ?: if (profileConfirmed) farmerProfileSnap?.getDouble("longitude") else null
+
+                val assignmentPayload = mutableMapOf<String, Any>(
                     "orderId" to group.orderId,
                     "groupId" to group.id,
                     "farmerId" to group.farmerId,
@@ -632,6 +706,16 @@ class VayalxRepository(
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
+                if (confirmedPickupLat != null && confirmedPickupLng != null && GeoPointCoord(confirmedPickupLat, confirmedPickupLng).isValid()) {
+                    assignmentPayload["pickupLatitude"] = confirmedPickupLat
+                    assignmentPayload["pickupLongitude"] = confirmedPickupLng
+                }
+                val confirmedDropLat = group.deliveryLatitude
+                val confirmedDropLng = group.deliveryLongitude
+                if (confirmedDropLat != null && confirmedDropLng != null && GeoPointCoord(confirmedDropLat, confirmedDropLng).isValid()) {
+                    assignmentPayload["dropLatitude"] = confirmedDropLat
+                    assignmentPayload["dropLongitude"] = confirmedDropLng
+                }
                 assignmentRef.set(assignmentPayload).await()
                 groupDocRef.update(
                     mapOf(
@@ -770,7 +854,9 @@ class VayalxRepository(
         customerAccount: UserAccount,
         cartItems: List<CartItem>,
         deliveryAddress: String,
-        district: String
+        district: String,
+        confirmedDeliveryCoord: GeoPointCoord? = null,
+        paymentDetails: CustomerCheckoutPaymentDetails? = null
     ): Result<Pair<String, PaymentStatus>> {
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
         var path = "orders"
@@ -780,10 +866,17 @@ class VayalxRepository(
                 .filter { it.productId.isNotBlank() && it.quantityKg >= 1 && it.pricePerKg > 0.0 }
             require(validCartItems.isNotEmpty()) { "Your cart is empty." }
             require(deliveryAddress.trim().length >= 5) { "Enter a valid delivery address." }
+            if (paymentDetails != null) {
+                val payValidation = PaymentValidationEngine.validateCustomerCheckoutPayment(paymentDetails)
+                require(payValidation.isValid) {
+                    payValidation.firstError ?: "Please fill in valid compulsory payment details."
+                }
+            }
 
             val safeCustomerName = customerAccount.fullName.trim().let { if (it.length >= 2) it.take(80) else "Customer" }
             val safeDistrict = district.trim().let { if (it.length >= 2) it.take(60) else "Tamil Nadu" }
             val safeAddress = deliveryAddress.trim().take(300)
+            val validDropCoord = confirmedDeliveryCoord?.takeIf { it.isValid() }
 
             val snapshot = DeliveryPricingEngine.calculateCheckoutSnapshot(validCartItems)
 
@@ -791,7 +884,11 @@ class VayalxRepository(
             path = orderRef.path
 
             // Initiate Razorpay server order (honest boundary — NEVER simulates VERIFIED_PAID)
-            val paymentOutcome = paymentGateway.initiateServerOrder(orderRef.id, snapshot.grandTotal)
+            val paymentOutcome = paymentGateway.initiateServerOrder(
+                vayalxOrderId = orderRef.id,
+                grandTotalInr = snapshot.grandTotal,
+                paymentDetails = paymentDetails
+            )
 
             // Decrement stock per item atomically inside a transaction
             db.runTransaction { tx ->
@@ -818,7 +915,7 @@ class VayalxRepository(
                 }
             }.await()
 
-            val orderPayload = mapOf(
+            val orderPayload = mutableMapOf<String, Any>(
                 "customerId" to uid,
                 "customerName" to safeCustomerName,
                 "deliveryAddress" to safeAddress,
@@ -832,22 +929,48 @@ class VayalxRepository(
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
+            if (validDropCoord != null) {
+                orderPayload["deliveryLatitude"] = validDropCoord.latitude
+                orderPayload["deliveryLongitude"] = validDropCoord.longitude
+            }
             orderRef.set(orderPayload).await()
 
             val paymentRef = db.collection("payments").document()
-            val escrowNote = "Held in Admin Escrow — awaiting administrator approval to split ₹${snapshot.totalProductSubtotal} (Farmer) + ₹${snapshot.totalDeliveryAllocation} (Delivery Partner)."
-            val paymentPayload = mapOf(
+            val instrumentSummary = paymentDetails?.toSafeMaskedSummary()?.take(120)
+            val escrowNote = buildString {
+                if (!instrumentSummary.isNullOrBlank()) append("$instrumentSummary · ")
+                append("Held in Admin Escrow — awaiting administrator approval to split ₹${snapshot.totalProductSubtotal} (Farmer) + ₹${snapshot.totalDeliveryAllocation} (Delivery Partner).")
+            }
+            val paymentPayload = mutableMapOf<String, Any>(
                 "orderId" to orderRef.id,
                 "customerId" to uid,
                 "amount" to snapshot.grandTotal,
                 "currency" to "INR",
                 "gatewayProvider" to "RAZORPAY",
-                "gatewayOrderId" to paymentOutcome.gatewayOrderId,
                 "status" to PaymentStatus.AWAITING_VERIFICATION.name,
                 "verificationNote" to escrowNote.take(300),
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
-            ).filterValues { it != null }
+            )
+            if (!paymentOutcome.gatewayOrderId.isNullOrBlank()) {
+                paymentPayload["gatewayOrderId"] = paymentOutcome.gatewayOrderId
+            }
+            val externalRef = paymentDetails?.externalTransactionRef?.trim().orEmpty()
+            if (externalRef.isNotBlank()) {
+                paymentPayload["gatewayPaymentId"] = externalRef.take(128)
+            }
+            if (paymentDetails != null) {
+                paymentPayload["paymentMethod"] = paymentDetails.method.apiValue
+                if (!instrumentSummary.isNullOrBlank()) {
+                    paymentPayload["payerInstrumentSummary"] = instrumentSummary
+                }
+                if (paymentDetails.billingPhone.isNotBlank()) {
+                    paymentPayload["billingPhone"] = paymentDetails.billingPhone.trim().take(20)
+                }
+                if (paymentDetails.billingEmail.isNotBlank()) {
+                    paymentPayload["billingEmail"] = paymentDetails.billingEmail.trim().take(120)
+                }
+            }
             paymentRef.set(paymentPayload).await()
 
             // Create independent farmer order groups.
@@ -855,7 +978,16 @@ class VayalxRepository(
             snapshot.farmerGroups.forEach { fg ->
                 val groupRef = db.collection("farmerOrderGroups").document()
                 val summary = fg.items.joinToString("; ") { "${it.productName} (${it.quantityKg} kg @ ₹${it.pricePerKg})" }
-                val groupPayload = mapOf(
+                val farmerSnap = runCatching {
+                    db.collection("farmerProfiles").document(fg.farmerId).get().await()
+                }.getOrNull()
+                val farmerConfirmedPickup = if (farmerSnap?.getBoolean("pickupLocationConfirmed") == true) {
+                    val lat = farmerSnap.getDouble("latitude")
+                    val lng = farmerSnap.getDouble("longitude")
+                    if (lat != null && lng != null) GeoPointCoord(lat, lng).takeIf { it.isValid() } else null
+                } else null
+
+                val groupPayload = mutableMapOf<String, Any>(
                     "orderId" to orderRef.id,
                     "farmerId" to fg.farmerId,
                     "farmerName" to fg.farmerName.trim().let { if (it.length >= 2) it.take(80) else "Farmer" },
@@ -872,6 +1004,14 @@ class VayalxRepository(
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
+                if (farmerConfirmedPickup != null) {
+                    groupPayload["pickupLatitude"] = farmerConfirmedPickup.latitude
+                    groupPayload["pickupLongitude"] = farmerConfirmedPickup.longitude
+                }
+                if (validDropCoord != null) {
+                    groupPayload["deliveryLatitude"] = validDropCoord.latitude
+                    groupPayload["deliveryLongitude"] = validDropCoord.longitude
+                }
                 groupRef.set(groupPayload).await()
 
                 emitSafeNotification(
@@ -1103,6 +1243,12 @@ class VayalxRepository(
                             "updatedAt" to FieldValue.serverTimestamp()
                         )
                     ).await()
+                }
+            }
+
+            if (nextStatus.terminal) {
+                runCatching {
+                    LiveTrackingRepository(db).markTrackingStopped(assignment.id, nextStatus)
                 }
             }
 
@@ -1473,18 +1619,39 @@ class VayalxRepository(
 
             var farmerTotalSplit = 0.0
             var deliveryTotalSplit = 0.0
+            val splitInstructions = mutableListOf<SplitRecipientInstruction>()
 
             groups.forEach { fg ->
                 // Share 1: Farmer (100% produce subtotal)
                 farmerTotalSplit += fg.productSubtotal
+                val farmerUser = runCatching {
+                    db.collection("users").document(fg.farmerId).get().await()
+                        .toObject(UserAccount::class.java)
+                }.getOrNull()
+                val farmerBankTag = if (farmerUser?.hasBankDetails == true) {
+                    " -> ${farmerUser.bankName} ${farmerUser.maskedBankAccount} (${farmerUser.bankIfscCode})"
+                } else ""
+                if (farmerUser?.hasBankDetails == true) {
+                    splitInstructions += SplitRecipientInstruction(
+                        recipientId = fg.farmerId,
+                        recipientRole = UserRole.FARMER.apiValue,
+                        amountInPaise = (fg.productSubtotal * 100).toLong(),
+                        accountHolderName = farmerUser.bankAccountHolderName.orEmpty(),
+                        bankIfscCode = farmerUser.bankIfscCode.orEmpty(),
+                        maskedAccount = farmerUser.maskedBankAccount,
+                        upiId = farmerUser.bankUpiId
+                    )
+                }
+
                 val existingFarmerSettle = existingSettles.firstOrNull {
                     it.groupId == fg.id && it.recipientRole == UserRole.FARMER.apiValue
                 }
+                val farmerNote = "Admin-approved split payout (Farmer share) for ${fg.totalKg} kg$farmerBankTag".take(200)
                 if (existingFarmerSettle != null) {
                     db.collection("settlements").document(existingFarmerSettle.id).update(
                         mapOf(
                             "status" to "COMPLETED",
-                            "referenceNote" to "Admin-approved split payout (Farmer share) for ${fg.totalKg} kg",
+                            "referenceNote" to farmerNote,
                             "updatedAt" to FieldValue.serverTimestamp()
                         )
                     ).await()
@@ -1497,7 +1664,7 @@ class VayalxRepository(
                             "recipientRole" to UserRole.FARMER.apiValue,
                             "amount" to fg.productSubtotal,
                             "status" to "COMPLETED",
-                            "referenceNote" to "Admin-approved split payout (Farmer share) for ${fg.totalKg} kg",
+                            "referenceNote" to farmerNote,
                             "createdAt" to FieldValue.serverTimestamp(),
                             "updatedAt" to FieldValue.serverTimestamp()
                         )
@@ -1518,21 +1685,47 @@ class VayalxRepository(
                     recipientId = fg.farmerId,
                     category = "SETTLEMENT",
                     title = "Admin Approved Payout Split",
-                    body = "Administration approved Order #${payment.orderId.take(8)}. Your produce share of ₹${fg.productSubtotal} has been released."
+                    body = "Administration approved Order #${payment.orderId.take(8)}. Your produce share of ₹${fg.productSubtotal} has been released$farmerBankTag."
                 )
 
                 // Share 2: Delivery Partner (delivery allocation)
                 deliveryTotalSplit += fg.deliveryAllocation
                 val linkedAssignment = assignByGroup[fg.id]
                 val partnerId = linkedAssignment?.assignedPartnerId?.takeIf { it.isNotBlank() } ?: "DELIVERY_POOL"
+                val partnerUser = if (partnerId != "DELIVERY_POOL") {
+                    runCatching {
+                        db.collection("users").document(partnerId).get().await()
+                            .toObject(UserAccount::class.java)
+                    }.getOrNull()
+                } else null
+                val partnerBankTag = if (partnerUser?.hasBankDetails == true) {
+                    " -> ${partnerUser.bankName} ${partnerUser.maskedBankAccount} (${partnerUser.bankIfscCode})"
+                } else ""
+                if (partnerId != "DELIVERY_POOL" && partnerUser?.hasBankDetails == true) {
+                    splitInstructions += SplitRecipientInstruction(
+                        recipientId = partnerId,
+                        recipientRole = UserRole.DELIVERY_PARTNER.apiValue,
+                        amountInPaise = (fg.deliveryAllocation * 100).toLong(),
+                        accountHolderName = partnerUser.bankAccountHolderName.orEmpty(),
+                        bankIfscCode = partnerUser.bankIfscCode.orEmpty(),
+                        maskedAccount = partnerUser.maskedBankAccount,
+                        upiId = partnerUser.bankUpiId
+                    )
+                }
+
                 val existingPartnerSettle = existingSettles.firstOrNull {
                     it.groupId == fg.id && it.recipientRole == UserRole.DELIVERY_PARTNER.apiValue
+                }
+                val partnerNote = if (partnerId != "DELIVERY_POOL") {
+                    "Admin-approved split payout (Delivery share) for ${fg.totalKg} kg$partnerBankTag".take(200)
+                } else {
+                    "Admin-approved delivery share — awaiting partner assignment"
                 }
                 if (existingPartnerSettle != null) {
                     db.collection("settlements").document(existingPartnerSettle.id).update(
                         mapOf(
                             "status" to "COMPLETED",
-                            "referenceNote" to "Admin-approved split payout (Delivery share) for ${fg.totalKg} kg",
+                            "referenceNote" to partnerNote,
                             "updatedAt" to FieldValue.serverTimestamp()
                         )
                     ).await()
@@ -1545,10 +1738,7 @@ class VayalxRepository(
                             "recipientRole" to UserRole.DELIVERY_PARTNER.apiValue,
                             "amount" to fg.deliveryAllocation,
                             "status" to if (partnerId != "DELIVERY_POOL") "COMPLETED" else "PENDING",
-                            "referenceNote" to if (partnerId != "DELIVERY_POOL")
-                                "Admin-approved split payout (Delivery share) for ${fg.totalKg} kg"
-                            else
-                                "Admin-approved delivery share — awaiting partner assignment",
+                            "referenceNote" to partnerNote,
                             "createdAt" to FieldValue.serverTimestamp(),
                             "updatedAt" to FieldValue.serverTimestamp()
                         )
@@ -1570,10 +1760,19 @@ class VayalxRepository(
                         recipientId = partnerId,
                         category = "SETTLEMENT",
                         title = "Admin Approved Delivery Payout",
-                        body = "Administration approved Order #${payment.orderId.take(8)}. Your delivery share of ₹${fg.deliveryAllocation} has been released."
+                        body = "Administration approved Order #${payment.orderId.take(8)}. Your delivery share of ₹${fg.deliveryAllocation} has been released$partnerBankTag."
                     )
                 }
             }
+
+            // Trigger server-side RazorpayX / Route split disbursement when backend is configured
+            val gatewayDisburseOutcome = paymentGateway.disburseEscrowSplitPayout(
+                vayalxOrderId = payment.orderId,
+                paymentId = payment.id,
+                gatewayOrderId = payment.gatewayOrderId,
+                adminEmail = adminEmail,
+                recipients = splitInstructions
+            )
 
             emitSafeNotification(
                 recipientId = payment.customerId,
@@ -1588,7 +1787,7 @@ class VayalxRepository(
                 action = "APPROVE_ESCROW_SPLIT",
                 targetCollection = "payments",
                 targetId = payment.id,
-                summary = "Approved ₹${payment.amount} for Order #${payment.orderId.take(8)} -> Split: Farmer ₹$farmerTotalSplit + Delivery ₹$deliveryTotalSplit"
+                summary = "Approved ₹${payment.amount} for Order #${payment.orderId.take(8)} -> Split: Farmer ₹$farmerTotalSplit + Delivery ₹$deliveryTotalSplit (${gatewayDisburseOutcome.gatewayTransferId ?: "Ledger"})".take(400)
             )
             Result.success(Unit)
         } catch (e: CancellationException) {

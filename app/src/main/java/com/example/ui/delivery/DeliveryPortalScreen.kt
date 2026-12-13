@@ -13,21 +13,24 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.layout.WindowInsets
+import android.Manifest
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccountBalanceWallet
+import androidx.compose.material.icons.filled.Assignment
+import androidx.compose.material.icons.filled.LocalShipping
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.outlined.AccountBalanceWallet
 import androidx.compose.material.icons.outlined.Assignment
+import androidx.compose.material.icons.outlined.GpsFixed
 import androidx.compose.material.icons.outlined.LocalShipping
-import androidx.compose.material.icons.outlined.Notifications
+import androidx.compose.material.icons.outlined.LocationOff
+import androidx.compose.material.icons.outlined.Map
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Badge
-import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
@@ -35,8 +38,6 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -48,7 +49,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -59,6 +60,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.firebase.UiState
 import com.example.data.local.PhotoEncoder
+import com.example.data.location.DeviceLocationProvider
+import com.example.data.location.LiveDeliveryTrackingService
+import com.example.data.location.LiveTrackingServiceController
+import com.example.data.location.TrackingServiceStatus
+import com.example.data.remote.TrackingFormatters
 import com.example.domain.engine.DeliveryWorkflowEngine
 import com.example.domain.model.DeliveryAssignment
 import com.example.domain.model.DeliveryStatus
@@ -66,17 +72,22 @@ import com.example.domain.model.NotificationItem
 import com.example.domain.model.UserAccount
 import com.example.domain.model.VerificationStatus
 import com.example.ui.components.BadgeTone
+import com.example.ui.components.SwiggyBottomNavBar
+import com.example.ui.components.SwiggyDashedDivider
+import com.example.ui.components.SwiggyDirectionalTabHost
+import com.example.ui.components.SwiggyHeroMetric
+import com.example.ui.components.SwiggyInvertedHeroCard
+import com.example.ui.components.SwiggyNavDestination
+import com.example.ui.components.SwiggyOrderProgressRail
+import com.example.ui.components.SwiggyPortalHeader
+import com.example.ui.components.SwiggyRouteConnector
 import com.example.ui.components.VayalxAccountActionSection
 import com.example.ui.components.VayalxCard
-import com.example.ui.components.VayalxDivider
 import com.example.ui.components.VayalxEmptyState
 import com.example.ui.components.VayalxErrorState
 import com.example.ui.components.VayalxKeyValueRow
-import com.example.ui.components.VayalxKpiCard
-import com.example.ui.components.VayalxLanguageToggle
 import com.example.ui.components.VayalxLoadingState
 import com.example.ui.components.VayalxPhotoUploadBox
-import com.example.ui.components.VayalxPortalTopBarTitle
 import com.example.ui.components.VayalxPrimaryButton
 import com.example.ui.components.VayalxSecondaryButton
 import com.example.ui.components.VayalxStatusBadge
@@ -87,14 +98,20 @@ import com.example.ui.farmer.ComplaintSubmissionDialog
 import com.example.ui.farmer.NotificationsDialog
 import com.example.ui.i18n.AppLanguage
 import com.example.ui.i18n.vayalxStrings
+import com.example.ui.payment.PayoutBankAccountCard
 import com.example.ui.theme.VayalxAppThemeMode
+import com.example.ui.tracking.LiveDeliveryTrackingDialog
 import kotlinx.coroutines.launch
 
-private enum class DeliveryTab(val label: String, val icon: ImageVector) {
-    AVAILABLE("Available", Icons.Outlined.Assignment),
-    ACTIVE("Deliveries", Icons.Outlined.LocalShipping),
-    EARNINGS("Earnings", Icons.Outlined.AccountBalanceWallet),
-    PROFILE("Profile", Icons.Outlined.Person)
+private enum class DeliveryTab(
+    val label: String,
+    val selectedIcon: ImageVector,
+    val unselectedIcon: ImageVector
+) {
+    AVAILABLE("Available", Icons.Filled.Assignment, Icons.Outlined.Assignment),
+    ACTIVE("Deliveries", Icons.Filled.LocalShipping, Icons.Outlined.LocalShipping),
+    EARNINGS("Earnings", Icons.Filled.AccountBalanceWallet, Icons.Outlined.AccountBalanceWallet),
+    PROFILE("Profile", Icons.Filled.Person, Icons.Outlined.Person)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -109,6 +126,7 @@ fun DeliveryPortalScreen(
     themeMode: VayalxAppThemeMode,
     onThemeChange: (VayalxAppThemeMode) -> Unit,
     onUploadVerificationPhotos: (licensePhoto: String?, vehiclePhoto: String?) -> Unit,
+    onSubmitBankDetails: (holderName: String, bankName: String, accountNumber: String, ifscCode: String, upiId: String?) -> Unit = { _, _, _, _, _ -> },
     deleteMyDataBusy: Boolean,
     onDeleteMyData: () -> Unit,
     onSignOut: () -> Unit
@@ -122,6 +140,7 @@ fun DeliveryPortalScreen(
     val deliveryDetails by viewModel.deliveryDetails.collectAsStateWithLifecycle()
     val busyAssignmentIds by viewModel.busyAssignmentIds.collectAsStateWithLifecycle()
     val message by viewModel.message.collectAsStateWithLifecycle()
+    val trackingServiceState by LiveTrackingServiceController.state.collectAsStateWithLifecycle()
 
     val licensePicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) {
@@ -145,6 +164,53 @@ fun DeliveryPortalScreen(
     var selectedTab by remember { mutableIntStateOf(0) }
     var showNotifications by remember { mutableStateOf(false) }
     var failDialogTarget by remember { mutableStateOf<Pair<DeliveryAssignment, DeliveryStatus>?>(null) }
+    var trackedDelivery by remember { mutableStateOf<DeliveryAssignment?>(null) }
+    var pendingTrackingJob by remember { mutableStateOf<DeliveryAssignment?>(null) }
+
+    val locationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { grants ->
+        val granted = grants[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+            grants[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+        val jobToTrack = pendingTrackingJob
+        pendingTrackingJob = null
+        if (granted && jobToTrack != null && jobToTrack.isActiveForLiveTracking) {
+            LiveDeliveryTrackingService.startForActiveAssignment(context, jobToTrack)
+            viewModel.postMessage("Live GPS tracking started for Job #${jobToTrack.id.take(8)}.")
+        } else if (!granted) {
+            viewModel.postMessage("Location permission denied. Live GPS tracking cannot start without GPS access.")
+        }
+    }
+
+    val startTrackingWithPermissionCheck: (DeliveryAssignment) -> Unit = { job ->
+        if (!job.isActiveForLiveTracking) {
+            viewModel.postMessage("Live GPS tracking can only start for an active delivery assignment.")
+        } else if (DeviceLocationProvider.hasAnyLocationPermission(context)) {
+            LiveDeliveryTrackingService.startForActiveAssignment(context, job)
+        } else {
+            pendingTrackingJob = job
+            locationPermissionLauncher.launch(
+                arrayOf(
+                    Manifest.permission.ACCESS_FINE_LOCATION,
+                    Manifest.permission.ACCESS_COARSE_LOCATION
+                )
+            )
+        }
+    }
+
+    // Automatically stop foreground tracking if the currently tracked job becomes terminal or disappears
+    LaunchedEffect(myDeliveriesState, trackingServiceState.activeAssignmentId) {
+        val activeTrackedId = trackingServiceState.activeAssignmentId ?: return@LaunchedEffect
+        val list = (myDeliveriesState as? UiState.Success)?.data ?: return@LaunchedEffect
+        val trackedJob = list.firstOrNull { it.id == activeTrackedId }
+        if (trackedJob == null || !trackedJob.isActiveForLiveTracking) {
+            LiveDeliveryTrackingService.stopTracking(
+                context = context,
+                assignmentId = activeTrackedId,
+                finalStatus = trackedJob?.parsedStatus ?: DeliveryStatus.DELIVERED
+            )
+        }
+    }
 
     BackHandler(enabled = selectedTab != 0) {
         selectedTab = 0
@@ -160,49 +226,42 @@ fun DeliveryPortalScreen(
 
     val unreadCount = remember(notifications) { notifications.count { !it.read } }
     val tabs = DeliveryTab.entries
+    val navDestinations = remember {
+        tabs.map { tab ->
+            SwiggyNavDestination(
+                label = tab.label,
+                selectedIcon = tab.selectedIcon,
+                unselectedIcon = tab.unselectedIcon,
+                testTag = "delivery_tab_${tab.name.lowercase()}"
+            )
+        }
+    }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val useRail = maxWidth >= 680.dp
         Scaffold(
+            containerColor = MaterialTheme.colorScheme.background,
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
             snackbarHost = { SnackbarHost(snackbarHostState) },
             topBar = {
-                TopAppBar(
-                    title = {
-                        VayalxPortalTopBarTitle(
-                            displayName = account.fullName.ifBlank { strings.deliveryPartner }
-                        )
-                    },
-                    actions = {
-                        VayalxLanguageToggle(currentLanguage = language, onToggle = onLanguageChange)
-                        IconButton(onClick = { showNotifications = true }) {
-                            BadgedBox(badge = { if (unreadCount > 0) Badge { Text("$unreadCount") } }) {
-                                Icon(Icons.Outlined.Notifications, contentDescription = strings.notificationsTitle)
-                            }
-                        }
-                    },
-                    colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background)
+                SwiggyPortalHeader(
+                    title = account.fullName.ifBlank { strings.deliveryPartner },
+                    subtitle = "${account.district.ifBlank { "Tamil Nadu" }} · Delivery Executive",
+                    leadingTag = account.verificationStatus,
+                    language = language,
+                    onLanguageChange = onLanguageChange,
+                    unreadNotifications = unreadCount,
+                    onNotificationsClick = { showNotifications = true },
+                    notificationsTestTag = "delivery_notifications_button"
                 )
             },
             bottomBar = {
                 if (!useRail) {
-                    NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
-                        tabs.forEachIndexed { idx, tab ->
-                            NavigationBarItem(
-                                selected = selectedTab == idx,
-                                onClick = { selectedTab = idx },
-                                icon = { Icon(tab.icon, contentDescription = tab.label) },
-                                label = {
-                                    Text(
-                                        text = tab.label,
-                                        maxLines = 1,
-                                        softWrap = false,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                },
-                                modifier = Modifier.testTag("delivery_tab_${tab.name.lowercase()}")
-                            )
-                        }
-                    }
+                    SwiggyBottomNavBar(
+                        destinations = navDestinations,
+                        selectedIndex = selectedTab,
+                        onSelect = { selectedTab = it }
+                    )
                 }
             }
         ) { innerPadding ->
@@ -210,27 +269,34 @@ fun DeliveryPortalScreen(
                 if (useRail) {
                     NavigationRail(containerColor = MaterialTheme.colorScheme.surface) {
                         tabs.forEachIndexed { idx, tab ->
+                            val selected = selectedTab == idx
                             NavigationRailItem(
-                                selected = selectedTab == idx,
+                                selected = selected,
                                 onClick = { selectedTab = idx },
-                                icon = { Icon(tab.icon, contentDescription = tab.label) },
-                                label = { Text(tab.label) }
+                                icon = { Icon(if (selected) tab.selectedIcon else tab.unselectedIcon, contentDescription = tab.label) },
+                                label = { Text(tab.label) },
+                                modifier = Modifier.testTag("delivery_tab_${tab.name.lowercase()}")
                             )
                         }
                     }
                 }
 
                 Box(modifier = Modifier.weight(1f).fillMaxSize()) {
-                    when (tabs[selectedTab]) {
+                    SwiggyDirectionalTabHost(
+                        targetState = tabs[selectedTab],
+                        indexOf = { it.ordinal },
+                        modifier = Modifier.fillMaxSize()
+                    ) { activeTab ->
+                    when (activeTab) {
                         DeliveryTab.AVAILABLE -> {
                             LazyColumn(
-                                contentPadding = PaddingValues(horizontal = 18.dp, vertical = 18.dp),
+                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
                                 verticalArrangement = Arrangement.spacedBy(16.dp)
                             ) {
                                 if (account.licensePhotoData.isNullOrBlank() || account.vehiclePhotoData.isNullOrBlank()) {
                                     item {
                                         VayalxCard {
-                                            Text("Verification Documents Required", style = MaterialTheme.typography.titleMedium)
+                                            Text("Verification Documents Required", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
                                             Spacer(Modifier.height(12.dp))
                                             VayalxPhotoUploadBox(
                                                 title = "Driving License Photo",
@@ -273,15 +339,23 @@ fun DeliveryPortalScreen(
                                                         horizontalArrangement = Arrangement.SpaceBetween,
                                                         verticalAlignment = Alignment.CenterVertically
                                                     ) {
-                                                        Text(job.pickupDistrict, style = MaterialTheme.typography.titleMedium)
+                                                        Text(
+                                                            "${job.pickupDistrict} · ${job.totalKg} kg",
+                                                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                                                        )
                                                         VayalxStatusBadge(formatInr(job.deliveryAllocation), BadgeTone.VERIFIED)
                                                     }
-                                                    Spacer(Modifier.height(6.dp))
-                                                    Text("${job.farmerName} · ${job.totalKg} kg", style = MaterialTheme.typography.bodyMedium)
-                                                    Spacer(Modifier.height(10.dp))
+                                                    Spacer(Modifier.height(12.dp))
+                                                    SwiggyRouteConnector(
+                                                        pickupTitle = "Pickup · ${job.farmerName}",
+                                                        pickupSubtitle = job.pickupDistrict,
+                                                        dropTitle = "Drop · ${job.customerName.ifBlank { "Customer" }}",
+                                                        dropSubtitle = job.dropAddress.ifBlank { job.pickupDistrict }
+                                                    )
+                                                    Spacer(Modifier.height(14.dp))
                                                     val isBusy = job.id in busyAssignmentIds
                                                     VayalxPrimaryButton(
-                                                        text = "Accept Pickup",
+                                                        text = "Accept Pickup · ${formatInr(job.deliveryAllocation)}",
                                                         loading = isBusy,
                                                         enabled = !isBusy,
                                                         onClick = { viewModel.claimAssignment(job.id, account) },
@@ -310,18 +384,58 @@ fun DeliveryPortalScreen(
                                     } else {
                                         LazyColumn(
                                             contentPadding = PaddingValues(16.dp),
-                                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                                            verticalArrangement = Arrangement.spacedBy(14.dp)
                                         ) {
-                                            items(st.data, key = { it.id }) { job ->
-                                                val status = job.parsedStatus
-                                                val nextStep = DeliveryWorkflowEngine.nextPrimaryStatus(status)
+                                            item {
                                                 VayalxCard {
                                                     Row(
                                                         modifier = Modifier.fillMaxWidth(),
                                                         horizontalArrangement = Arrangement.SpaceBetween,
                                                         verticalAlignment = Alignment.CenterVertically
                                                     ) {
-                                                        Text("Job #${job.id.take(8)}", style = MaterialTheme.typography.titleMedium)
+                                                        Text(
+                                                            text = "Live GPS Tracking Service",
+                                                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
+                                                        )
+                                                        VayalxStatusBadge(
+                                                            text = trackingServiceState.status.name.replace('_', ' '),
+                                                            tone = when (trackingServiceState.status) {
+                                                                TrackingServiceStatus.TRACKING_LIVE -> BadgeTone.VERIFIED
+                                                                TrackingServiceStatus.ACQUIRING_GPS -> BadgeTone.INFO
+                                                                TrackingServiceStatus.IDLE -> BadgeTone.NEUTRAL
+                                                                else -> BadgeTone.ERROR
+                                                            }
+                                                        )
+                                                    }
+                                                    Spacer(Modifier.height(6.dp))
+                                                    Text(
+                                                        text = trackingServiceState.statusMessage,
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                    if (trackingServiceState.lastSyncedAtMs > 0L) {
+                                                        Spacer(Modifier.height(4.dp))
+                                                        Text(
+                                                            text = "Last Sync: ${TrackingFormatters.formatLastUpdated(trackingServiceState.lastSyncedAtMs)}",
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                            items(st.data, key = { it.id }) { job ->
+                                                val status = job.parsedStatus
+                                                val nextStep = DeliveryWorkflowEngine.nextPrimaryStatus(status)
+                                                val isTrackingThisJob = trackingServiceState.activeAssignmentId == job.id &&
+                                                    (trackingServiceState.status == TrackingServiceStatus.TRACKING_LIVE ||
+                                                        trackingServiceState.status == TrackingServiceStatus.ACQUIRING_GPS)
+                                                VayalxCard {
+                                                    Row(
+                                                        modifier = Modifier.fillMaxWidth(),
+                                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                                        verticalAlignment = Alignment.CenterVertically
+                                                    ) {
+                                                        Text("Job #${job.id.take(8)}", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
                                                         VayalxStatusBadge(
                                                             text = status.labelEn,
                                                             tone = when {
@@ -331,15 +445,70 @@ fun DeliveryPortalScreen(
                                                             }
                                                         )
                                                     }
-                                                    Spacer(Modifier.height(8.dp))
-                                                    VayalxKeyValueRow("Pickup (Farmer)", "${job.farmerName} (${job.pickupDistrict})", monoValue = false)
-                                                    VayalxKeyValueRow("Drop (Customer)", "${job.customerName} · ${job.dropAddress}", monoValue = false)
-                                                    VayalxKeyValueRow("Load & Delivery Fee", "${job.totalKg} kg · ${formatInr(job.deliveryAllocation)}")
+                                                    if (status != DeliveryStatus.FAILED && status != DeliveryStatus.CANCELLED) {
+                                                        val stageIdx = when (status) {
+                                                            DeliveryStatus.DELIVERED -> 4
+                                                            DeliveryStatus.OUT_FOR_DELIVERY -> 3
+                                                            DeliveryStatus.PICKED_UP -> 2
+                                                            DeliveryStatus.REACHED_FARMER -> 1
+                                                            else -> 0
+                                                        }
+                                                        Spacer(Modifier.height(12.dp))
+                                                        SwiggyOrderProgressRail(
+                                                            stages = listOf("Claimed", "At Farm", "Picked", "En Route", "Done"),
+                                                            currentStageIndex = stageIdx
+                                                        )
+                                                    }
+                                                    Spacer(Modifier.height(14.dp))
+                                                    SwiggyRouteConnector(
+                                                        pickupTitle = "Pickup · ${job.farmerName}",
+                                                        pickupSubtitle = job.pickupDistrict,
+                                                        dropTitle = "Drop · ${job.customerName}",
+                                                        dropSubtitle = job.dropAddress
+                                                    )
+                                                    Spacer(Modifier.height(10.dp))
+                                                    SwiggyDashedDivider(Modifier.padding(vertical = 4.dp))
+                                                    VayalxKeyValueRow("Load & Delivery Fee", "${job.totalKg} kg · ${formatInr(job.deliveryAllocation)}", emphasized = true)
 
                                                     if (job.timeline.isNotEmpty()) {
-                                                        VayalxDivider(Modifier.padding(vertical = 8.dp))
+                                                        SwiggyDashedDivider(Modifier.padding(vertical = 8.dp))
                                                         job.timeline.takeLast(4).forEach { entry ->
                                                             Text("• $entry", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                        }
+                                                    }
+
+                                                    Spacer(Modifier.height(12.dp))
+                                                    VayalxSecondaryButton(
+                                                        text = "Live Route & GPS Map (OSM)",
+                                                        icon = Icons.Outlined.Map,
+                                                        onClick = { trackedDelivery = job },
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .testTag("delivery_open_map_${job.id}")
+                                                    )
+
+                                                    if (job.isActiveForLiveTracking) {
+                                                        Spacer(Modifier.height(8.dp))
+                                                        if (!isTrackingThisJob) {
+                                                            VayalxSecondaryButton(
+                                                                text = "Start Live GPS Broadcast",
+                                                                icon = Icons.Outlined.GpsFixed,
+                                                                onClick = { startTrackingWithPermissionCheck(job) },
+                                                                modifier = Modifier
+                                                                    .fillMaxWidth()
+                                                                    .testTag("delivery_start_gps_${job.id}")
+                                                            )
+                                                        } else {
+                                                            VayalxSecondaryButton(
+                                                                text = "Stop Live GPS Broadcast",
+                                                                icon = Icons.Outlined.LocationOff,
+                                                                onClick = {
+                                                                    LiveDeliveryTrackingService.stopTracking(context, job.id, status)
+                                                                },
+                                                                modifier = Modifier
+                                                                    .fillMaxWidth()
+                                                                    .testTag("delivery_stop_gps_${job.id}")
+                                                            )
                                                         }
                                                     }
 
@@ -350,7 +519,12 @@ fun DeliveryPortalScreen(
                                                             text = "Mark: ${nextStep.labelEn}",
                                                             loading = isBusy,
                                                             enabled = !isBusy,
-                                                            onClick = { viewModel.advanceStatus(job, nextStep) },
+                                                            onClick = {
+                                                                if (nextStep.terminal) {
+                                                                    LiveDeliveryTrackingService.stopTracking(context, job.id, nextStep)
+                                                                }
+                                                                viewModel.advanceStatus(job, nextStep)
+                                                            },
                                                             modifier = Modifier.fillMaxWidth()
                                                         )
                                                         Spacer(Modifier.height(8.dp))
@@ -386,22 +560,65 @@ fun DeliveryPortalScreen(
 
                             LazyColumn(
                                 contentPadding = PaddingValues(16.dp),
-                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                                verticalArrangement = Arrangement.spacedBy(16.dp)
                             ) {
                                 item {
-                                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                        VayalxKpiCard("Completed Jobs", "${completed.size}", subtitle = "Delivered safely", modifier = Modifier.weight(1f))
-                                        VayalxKpiCard("Total Delivery Fees", formatInr(totalEarned), subtitle = "Pending: ${formatInr(pendingPayout)}", modifier = Modifier.weight(1f))
+                                    SwiggyInvertedHeroCard(
+                                        eyebrow = "DELIVERY EXECUTIVE EARNINGS",
+                                        headline = formatInr(totalEarned),
+                                        subtitle = "${completed.size} completed farm-to-door deliveries",
+                                        metrics = listOf(
+                                            SwiggyHeroMetric("Paid Out", formatInr(completedPayout)),
+                                            SwiggyHeroMetric("Pending", formatInr(pendingPayout)),
+                                            SwiggyHeroMetric("Trips", "${list.size}")
+                                        )
+                                    )
+                                }
+                                item {
+                                    VayalxCard {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                Text("Payout Bank Account", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
+                                                Text(
+                                                    text = if (account.hasBankDetails) {
+                                                        "${account.bankName} · ${account.maskedBankAccount} · ${account.bankIfscCode}"
+                                                    } else {
+                                                        "Compulsory bank account details required to receive Admin-approved delivery payouts."
+                                                    },
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                            val bankTone = when (account.parsedBankVerification) {
+                                                VerificationStatus.VERIFIED -> BadgeTone.VERIFIED
+                                                VerificationStatus.PENDING -> BadgeTone.PENDING
+                                                VerificationStatus.REJECTED -> BadgeTone.ERROR
+                                            }
+                                            VayalxStatusBadge(
+                                                text = if (account.hasBankDetails) account.parsedBankVerification.name else "REQUIRED",
+                                                tone = if (account.hasBankDetails) bankTone else BadgeTone.ERROR
+                                            )
+                                        }
+                                        Spacer(Modifier.height(10.dp))
+                                        VayalxSecondaryButton(
+                                            text = if (account.hasBankDetails) "Manage Payout Bank Account" else "Add Compulsory Bank Details",
+                                            onClick = { selectedTab = DeliveryTab.PROFILE.ordinal },
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
                                     }
                                 }
                                 item {
                                     VayalxCard {
-                                        Text("Settlement Ledger", style = MaterialTheme.typography.titleMedium)
-                                        Spacer(Modifier.height(6.dp))
+                                        Text("Settlement Ledger", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
+                                        Spacer(Modifier.height(8.dp))
                                         VayalxKeyValueRow("Completed Payouts", formatInr(completedPayout))
                                         VayalxKeyValueRow("Pending Settlements", formatInr(pendingPayout))
                                         if (settlements.isNotEmpty()) {
-                                            VayalxDivider(Modifier.padding(vertical = 8.dp))
+                                            SwiggyDashedDivider(Modifier.padding(vertical = 8.dp))
                                             settlements.forEach { s ->
                                                 VayalxKeyValueRow("Order #${s.orderId.take(8)} (${s.status})", formatInr(s.amount))
                                             }
@@ -440,6 +657,15 @@ fun DeliveryPortalScreen(
                                             )
                                         }
                                     }
+                                }
+                                item {
+                                    PayoutBankAccountCard(
+                                        title = "Delivery Partner Payout Bank Account",
+                                        subtitle = "Delivery fee allocations are disbursed here after Admin approval",
+                                        account = account,
+                                        submitButtonTestTag = "delivery_submit_bank_button",
+                                        onSubmitBankDetails = onSubmitBankDetails
+                                    )
                                 }
                                 item {
                                     VayalxThemeSelectorCard(
@@ -503,8 +729,14 @@ fun DeliveryPortalScreen(
                                 item {
                                     VayalxAccountActionSection(
                                         deleteBusy = deleteMyDataBusy,
-                                        onConfirmDeleteMyData = onDeleteMyData,
-                                        onLogOut = onSignOut,
+                                        onConfirmDeleteMyData = {
+                                            LiveDeliveryTrackingService.stopTracking(context)
+                                            onDeleteMyData()
+                                        },
+                                        onLogOut = {
+                                            LiveDeliveryTrackingService.stopTracking(context)
+                                            onSignOut()
+                                        },
                                         logOutTestTag = "delivery_sign_out_button"
                                     )
                                 }
@@ -516,6 +748,7 @@ fun DeliveryPortalScreen(
                                 )
                             }
                         }
+                    }
                     }
                 }
             }
@@ -532,6 +765,9 @@ fun DeliveryPortalScreen(
             },
             confirmButton = {
                 TextButton(onClick = {
+                    if (trackingServiceState.activeAssignmentId == job.id) {
+                        LiveDeliveryTrackingService.stopTracking(context, job.id, targetStatus)
+                    }
                     viewModel.advanceStatus(job, targetStatus, reason.ifBlank { targetStatus.labelEn })
                     failDialogTarget = null
                 }) { Text("Confirm") }
@@ -539,6 +775,15 @@ fun DeliveryPortalScreen(
             dismissButton = {
                 TextButton(onClick = { failDialogTarget = null }) { Text("Back") }
             }
+        )
+    }
+
+    trackedDelivery?.let { selected ->
+        val latest = ((myDeliveriesState as? UiState.Success)?.data?.firstOrNull { it.id == selected.id }) ?: selected
+        LiveDeliveryTrackingDialog(
+            assignment = latest,
+            isDeliveryPartnerControls = true,
+            onDismiss = { trackedDelivery = null }
         )
     }
 

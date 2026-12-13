@@ -11,9 +11,11 @@ import com.example.domain.engine.CropRecommendationEngine
 import com.example.domain.engine.SoilType
 import com.example.domain.engine.TamilNaduSeason
 import com.example.domain.engine.WaterAvailability
+import com.example.domain.model.DeliveryAssignment
 import com.example.domain.model.FarmerGroupStatus
 import com.example.domain.model.FarmerOrderGroup
 import com.example.domain.model.FarmerProfile
+import com.example.domain.model.GeoPointCoord
 import com.example.domain.model.GovernmentScheme
 import com.example.domain.model.PrivateUserData
 import com.example.domain.model.Product
@@ -84,6 +86,15 @@ class FarmerViewModel(
 
     val settlementsState: StateFlow<List<SettlementRecord>> = repository.observeUserSettlements(farmerUid)
         .map { list -> list.sortedByDescending { it.createdAt?.seconds ?: 0L } }
+        .catch { e ->
+            val fsErr = generateSequence(e) { it.cause }.filterIsInstance<FirebaseFirestoreException>().firstOrNull()
+            if (fsErr == null && e is CancellationException) throw e
+            emit(emptyList())
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    val deliveriesState: StateFlow<List<DeliveryAssignment>> = repository.observeFarmerDeliveries(farmerUid)
+        .map { list -> list.sortedByDescending { it.updatedAt?.seconds ?: 0L } }
         .catch { e ->
             val fsErr = generateSequence(e) { it.cause }.filterIsInstance<FirebaseFirestoreException>().firstOrNull()
             if (fsErr == null && e is CancellationException) throw e
@@ -253,6 +264,16 @@ class FarmerViewModel(
             _actionMessage.value = res.fold(
                 onSuccess = { "Support complaint logged with VAYALX Administrators." },
                 onFailure = { it.message ?: "Unable to submit complaint." }
+            )
+        }
+    }
+
+    fun confirmFarmPickupLocation(coord: GeoPointCoord, label: String? = null) {
+        viewModelScope.launch {
+            val res = repository.updateFarmerPickupLocation(coord, label)
+            _actionMessage.value = res.fold(
+                onSuccess = { "Confirmed farm pickup location saved for delivery routing." },
+                onFailure = { it.message ?: "Unable to save confirmed pickup location." }
             )
         }
     }

@@ -7,11 +7,14 @@ import com.example.data.firebase.VayalxRepository
 import com.example.data.remote.PaymentConfigStatus
 import com.example.data.remote.RazorpayPaymentGateway
 import com.example.domain.engine.CheckoutPricingSnapshot
+import com.example.domain.engine.CustomerCheckoutPaymentDetails
 import com.example.domain.engine.DeliveryPricingEngine
+import com.example.domain.engine.PaymentValidationEngine
 import com.example.domain.model.CartItem
 import com.example.domain.model.DeliveryAssignment
 import com.example.domain.model.FarmerOrderGroup
 import com.example.domain.model.FarmerProfile
+import com.example.domain.model.GeoPointCoord
 import com.example.domain.model.OrderRecord
 import com.example.domain.model.PaymentStatus
 import com.example.domain.model.PrivateUserData
@@ -41,7 +44,8 @@ data class OrderConfirmationSummary(
     val deliveryAllocation: Double,
     val grandTotal: Double,
     val deliveryAddress: String,
-    val paymentStatus: PaymentStatus
+    val paymentStatus: PaymentStatus,
+    val paymentMethodSummary: String? = null
 )
 
 /**
@@ -303,7 +307,13 @@ class CustomerViewModel(
         }
     }
 
-    fun checkout(account: UserAccount, deliveryAddress: String, district: String) {
+    fun checkout(
+        account: UserAccount,
+        deliveryAddress: String,
+        district: String,
+        confirmedDeliveryCoord: GeoPointCoord? = null,
+        paymentDetails: CustomerCheckoutPaymentDetails? = null
+    ) {
         if (_busy.value) return
         val itemsSnapshot = cartItems.value
         val pricingSnapshot = runCatching { DeliveryPricingEngine.calculateCheckoutSnapshot(itemsSnapshot) }.getOrNull()
@@ -311,9 +321,25 @@ class CustomerViewModel(
             _message.value = "Your cart is empty."
             return
         }
+        if (paymentDetails == null) {
+            _message.value = "Please complete valid payment details before placing your order."
+            return
+        }
+        val paymentValidation = PaymentValidationEngine.validateCustomerCheckoutPayment(paymentDetails)
+        if (!paymentValidation.isValid) {
+            _message.value = paymentValidation.firstError ?: "Please enter valid payment details."
+            return
+        }
         viewModelScope.launch {
             _busy.value = true
-            val res = repository.placeMultiFarmerOrder(account, itemsSnapshot, deliveryAddress, district)
+            val res = repository.placeMultiFarmerOrder(
+                customerAccount = account,
+                cartItems = itemsSnapshot,
+                deliveryAddress = deliveryAddress,
+                district = district,
+                confirmedDeliveryCoord = confirmedDeliveryCoord,
+                paymentDetails = paymentDetails
+            )
             _busy.value = false
             res.onSuccess { (orderId, paymentStatus) ->
                 _optimisticCart.value = emptyMap()
@@ -325,7 +351,8 @@ class CustomerViewModel(
                     deliveryAllocation = pricingSnapshot.totalDeliveryAllocation,
                     grandTotal = pricingSnapshot.grandTotal,
                     deliveryAddress = deliveryAddress.trim(),
-                    paymentStatus = paymentStatus
+                    paymentStatus = paymentStatus,
+                    paymentMethodSummary = paymentDetails.toSafeMaskedSummary()
                 )
             }.onFailure { err ->
                 _message.value = err.message ?: "Checkout failed. Please try again."

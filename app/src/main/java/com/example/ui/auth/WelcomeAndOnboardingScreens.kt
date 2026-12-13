@@ -71,12 +71,20 @@ import androidx.credentials.CredentialManager
 import com.example.R
 import com.example.data.firebase.attemptAutoSignIn
 import com.example.data.firebase.onGoogleSignInClicked
-import com.example.data.local.LocalNotificationHelper
 import com.example.data.local.PhotoEncoder
+import com.example.data.remote.OtpChannel
+import com.example.data.remote.OtpContactValidator
+import com.example.domain.engine.PaymentValidationEngine
+import com.example.domain.engine.PayoutBankDetailsInput
 import com.example.domain.model.TamilNaduDistricts
 import com.example.domain.model.UserRole
-import java.security.SecureRandom
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import com.example.ui.components.BadgeTone
+import com.example.ui.components.SwiggyDirectionalTabHost
+import com.example.ui.components.SwiggyEntranceReveal
 import com.example.ui.components.VayalxCard
 import com.example.ui.components.VayalxErrorState
 import com.example.ui.components.VayalxLanguageToggle
@@ -85,6 +93,7 @@ import com.example.ui.components.VayalxPrimaryButton
 import com.example.ui.components.VayalxSecondaryButton
 import com.example.ui.components.VayalxStatusBadge
 import com.example.ui.components.VayalxTextField
+import com.example.ui.components.swiggyPressScale
 import com.example.ui.i18n.AppLanguage
 import com.example.ui.i18n.vayalxStrings
 import com.example.ui.theme.LocalVayalxColors
@@ -117,17 +126,21 @@ fun WelcomeAuthScreen(
         )
     }
 
-    val glassCardColor = Color(0xCC0A0A0A)
+    val glassCardColor = Color(0xE6111113)
 
     Box(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xFF000000)),
         contentAlignment = Alignment.TopCenter
     ) {
-        // Lightweight blurred background for fast rendering & readable monochrome text
+        // Editorial monochrome harvest hero backdrop fading smoothly into pure obsidian black
         Image(
-            painter = painterResource(id = R.drawable.img_vayalx_hero_farm_blurred),
+            painter = painterResource(id = R.drawable.img_swiggy_harvest_banner_1797074186421),
             contentDescription = null,
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(420.dp),
             contentScale = ContentScale.Crop
         )
         Box(
@@ -136,9 +149,10 @@ fun WelcomeAuthScreen(
                 .background(
                     Brush.verticalGradient(
                         colors = listOf(
-                            Color(0xA6000000),
-                            Color(0xBF000000),
-                            Color(0xD9000000)
+                            Color(0x99000000),
+                            Color(0xCC050505),
+                            Color(0xFF000000),
+                            Color(0xFF000000)
                         )
                     )
                 )
@@ -154,27 +168,44 @@ fun WelcomeAuthScreen(
                 .padding(horizontal = 20.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(20.dp)
         ) {
-            // Top Bar: Logo only on left (no duplicate brand text), Language toggle on right
+            // Swiggy-style clean top masthead with circular monogram and language pill
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Surface(
-                    color = Color.White,
-                    shape = CircleShape,
-                    border = BorderStroke(1.5.dp, Color.White),
-                    modifier = Modifier.size(42.dp)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Image(
-                        painter = painterResource(id = R.drawable.vayalx_logo_small),
-                        contentDescription = "VAYALX circular icon",
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .clip(CircleShape)
-                            .padding(3.dp),
-                        contentScale = ContentScale.Fit
-                    )
+                    Surface(
+                        color = Color.White,
+                        shape = CircleShape,
+                        border = BorderStroke(1.5.dp, Color.White),
+                        modifier = Modifier.size(44.dp)
+                    ) {
+                        Image(
+                            painter = painterResource(id = R.drawable.vayalx_logo_small),
+                            contentDescription = "VAYALX circular icon",
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clip(CircleShape)
+                                .padding(3.dp),
+                            contentScale = ContentScale.Fit
+                        )
+                    }
+                    Surface(
+                        color = Color.White.copy(alpha = 0.14f),
+                        shape = RoundedCornerShape(999.dp),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.24f))
+                    ) {
+                        Text(
+                            text = "VAYALX",
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold),
+                            color = Color.White,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                        )
+                    }
                 }
 
                 VayalxLanguageToggle(
@@ -183,26 +214,35 @@ fun WelcomeAuthScreen(
                 )
             }
 
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(28.dp))
 
-            // Concise hero summary card
-            VayalxCard(
-                containerColor = glassCardColor,
-                contentPadding = PaddingValues(20.dp)
-            ) {
+            // Editorial Monochrome Hero Block
+            SwiggyEntranceReveal(delayMillis = 0L) {
                 Column(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
+                    Surface(
+                        color = Color.White.copy(alpha = 0.14f),
+                        shape = RoundedCornerShape(999.dp),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.24f))
+                    ) {
+                        Text(
+                            text = if (language == AppLanguage.ENGLISH) "TAMIL NADU FARM-TO-DOOR" else "தமிழ்நாடு நேரடி விளைபொருள்",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                        )
+                    }
                     Text(
                         text = strings.tagline,
-                        style = MaterialTheme.typography.displaySmall,
+                        style = MaterialTheme.typography.displayMedium.copy(fontWeight = FontWeight.ExtraBold),
                         color = Color.White
                     )
                     Text(
                         text = strings.registerSubtitle,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = Color(0xFFD4D4D4)
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = Color(0xFFD4D4D8)
                     )
                 }
             }
@@ -211,61 +251,90 @@ fun WelcomeAuthScreen(
                 VayalxErrorState(message = authError!!)
             }
 
-            VayalxPrimaryButton(
-                text = strings.signInWithGoogle,
-                loading = isLoading,
-                onClick = {
-                    val runningAuto = autoSignInJob
-                    autoSignInJob = null
-                    signInJob?.cancel()
-                    isLoading = true
-                    authError = null
-                    signInJob = onGoogleSignInClicked(
-                        context = context,
-                        credentialManager = credentialManager,
-                        onAuthSuccess = {
-                            isLoading = false
-                            onAuthSuccess()
-                        },
-                        onAuthError = { msg ->
-                            isLoading = false
-                            authError = msg
-                        },
-                        scope = scope,
-                        onAuthCancelled = { isLoading = false },
-                        pendingAutoSignInJob = runningAuto
-                    )
-                },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("google_sign_in_button")
-            )
+            SwiggyEntranceReveal(delayMillis = 80L) {
+                androidx.compose.material3.Button(
+                    onClick = {
+                        val runningAuto = autoSignInJob
+                        autoSignInJob = null
+                        signInJob?.cancel()
+                        isLoading = true
+                        authError = null
+                        signInJob = onGoogleSignInClicked(
+                            context = context,
+                            credentialManager = credentialManager,
+                            onAuthSuccess = {
+                                isLoading = false
+                                onAuthSuccess()
+                            },
+                            onAuthError = { msg ->
+                                isLoading = false
+                                authError = msg
+                            },
+                            scope = scope,
+                            onAuthCancelled = { isLoading = false },
+                            pendingAutoSignInJob = runningAuto
+                        )
+                    },
+                    enabled = !isLoading,
+                    shape = RoundedCornerShape(16.dp),
+                    colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                        containerColor = Color.White,
+                        contentColor = Color(0xFF0A0A0A),
+                        disabledContainerColor = Color.White.copy(alpha = 0.6f),
+                        disabledContentColor = Color(0xFF0A0A0A)
+                    ),
+                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 15.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(54.dp)
+                        .swiggyPressScale(0.97f)
+                        .testTag("google_sign_in_button")
+                ) {
+                    if (isLoading) {
+                        androidx.compose.material3.CircularProgressIndicator(
+                            modifier = Modifier.size(20.dp),
+                            strokeWidth = 2.2.dp,
+                            color = Color(0xFF0A0A0A)
+                        )
+                    } else {
+                        Text(
+                            text = strings.signInWithGoogle,
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold)
+                        )
+                    }
+                }
+            }
 
-            // Compact highlights below primary CTA so button is always immediately reachable
-            VayalxCard(containerColor = glassCardColor) {
-                PillarRow(
-                    icon = Icons.Outlined.Agriculture,
-                    title = if (language == AppLanguage.ENGLISH) "100% Farmer Product Subtotal" else "விவசாயிக்கு 100% பொருள் தொகை",
-                    subtitle = strings.productSubtotal100Notice
-                )
-                Spacer(Modifier.height(10.dp))
-                PillarRow(
-                    icon = Icons.Outlined.Lock,
-                    title = strings.permanentLockTitle,
-                    subtitle = if (language == AppLanguage.ENGLISH)
-                        "Occupation roles are permanently locked after signup."
-                    else
-                        "கணக்கு வகை நிரந்தரமாகப் பூட்டப்படும்."
-                )
-                Spacer(Modifier.height(10.dp))
-                PillarRow(
-                    icon = Icons.Outlined.VerifiedUser,
-                    title = if (language == AppLanguage.ENGLISH) "Verified Tamil Nadu Network" else "சரிபார்க்கப்பட்ட தமிழ்நாடு வலையமைப்பு",
-                    subtitle = if (language == AppLanguage.ENGLISH)
-                        "Live weather, official schemes, and whole-kg pricing."
-                    else
-                        "நேரடி வானிலை, அரசுத் திட்டங்கள் மற்றும் முழு கிலோ விலை."
-                )
+            // Sleek monochrome highlights sheet
+            SwiggyEntranceReveal(delayMillis = 150L) {
+                VayalxCard(
+                    containerColor = glassCardColor,
+                    contentPadding = PaddingValues(18.dp)
+                ) {
+                    PillarRow(
+                        icon = Icons.Outlined.Agriculture,
+                        title = if (language == AppLanguage.ENGLISH) "100% Farmer Product Subtotal" else "விவசாயிக்கு 100% பொருள் தொகை",
+                        subtitle = strings.productSubtotal100Notice
+                    )
+                    Spacer(Modifier.height(14.dp))
+                    PillarRow(
+                        icon = Icons.Outlined.Lock,
+                        title = strings.permanentLockTitle,
+                        subtitle = if (language == AppLanguage.ENGLISH)
+                            "Occupation roles are permanently locked after signup."
+                        else
+                            "கணக்கு வகை நிரந்தரமாகப் பூட்டப்படும்."
+                    )
+                    Spacer(Modifier.height(14.dp))
+                    PillarRow(
+                        icon = Icons.Outlined.VerifiedUser,
+                        title = if (language == AppLanguage.ENGLISH) "Verified Tamil Nadu Network" else "சரிபார்க்கப்பட்ட தமிழ்நாடு வலையமைப்பு",
+                        subtitle = if (language == AppLanguage.ENGLISH)
+                            "Live weather, official schemes, and whole-kg pricing."
+                        else
+                            "நேரடி வானிலை, அரசுத் திட்டங்கள் மற்றும் முழு கிலோ விலை."
+                    )
+                }
             }
         }
     }
@@ -320,32 +389,25 @@ fun PermanentOccupationOnboardingScreen(
         bankAccountHolderName: String?,
         bankAccountNumber: String?,
         bankIfscCode: String?,
-        bankName: String?
+        bankName: String?,
+        bankUpiId: String?
     ) -> Unit,
     onSignOut: () -> Unit
 ) {
     val strings = vayalxStrings()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val secureRandom = remember { SecureRandom() }
 
-    // 0: details, 1: dual Email + Phone OTP verification, 2: occupation + verification uploads & bank, 3: confirm lock
+    // 0: details, 1: real Phone SMS OR Email OTP verification (any one compulsory), 2: occupation + verification uploads & bank, 3: confirm lock
     var step by remember { mutableIntStateOf(0) }
     var fullName by remember { mutableStateOf(signedInDisplayName.ifBlank { "" }) }
     var phone by remember { mutableStateOf("") }
     var district by remember { mutableStateOf(TamilNaduDistricts.all.first().name) }
     var districtMenuOpen by remember { mutableStateOf(false) }
 
-    // Dual OTP Verification State (Both Email OTP and Phone OTP MUST be verified for non-admin users)
-    var generatedEmailOtp by remember { mutableStateOf<String?>(null) }
-    var emailOtpInput by remember { mutableStateOf("") }
-    var emailOtpVerified by remember { mutableStateOf(false) }
-    var emailOtpError by remember { mutableStateOf<String?>(null) }
-
-    var generatedPhoneOtp by remember { mutableStateOf<String?>(null) }
-    var phoneOtpInput by remember { mutableStateOf("") }
-    var phoneOtpVerified by remember { mutableStateOf(false) }
-    var phoneOtpError by remember { mutableStateOf<String?>(null) }
+    // Single compulsory identity verification (Phone SMS OTP OR Email ID verification — NEVER displays OTP in app)
+    var contactVerified by remember { mutableStateOf(false) }
+    var verifiedChannel by remember { mutableStateOf<OtpChannel?>(null) }
 
     // Occupation & Verification Documents
     var farmName by remember { mutableStateOf("") }
@@ -354,11 +416,13 @@ fun PermanentOccupationOnboardingScreen(
     var licensePhotoData by remember { mutableStateOf<String?>(null) }
     var vehiclePhotoData by remember { mutableStateOf<String?>(null) }
 
-    // Farmer Mandatory Bank Account Details (Verified by Administrators)
+    // Compulsory Payout Bank Account Details for BOTH Farmers and Delivery Partners (Verified by Administrators)
     var bankAccountHolderName by remember { mutableStateOf(signedInDisplayName.ifBlank { "" }) }
     var bankName by remember { mutableStateOf("") }
     var bankAccountNumber by remember { mutableStateOf("") }
+    var confirmBankAccountNumber by remember { mutableStateOf("") }
     var bankIfscCode by remember { mutableStateOf("") }
+    var bankUpiId by remember { mutableStateOf("") }
 
     var lockAcknowledged by remember { mutableStateOf(false) }
     var localError by remember { mutableStateOf<String?>(null) }
@@ -412,32 +476,35 @@ fun PermanentOccupationOnboardingScreen(
                 .padding(horizontal = 20.dp, vertical = 18.dp),
             verticalArrangement = Arrangement.spacedBy(18.dp)
         ) {
-            // Top bar
+            // Top bar with Back arrow and Language switcher
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     if (step > 0) {
                         IconButton(onClick = { step -= 1; localError = null }) {
-                            Icon(Icons.Rounded.ArrowBack, contentDescription = "Back")
+                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
                         }
                     }
-                    Column {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
-                            text = "Step ${step + 1} of 4",
+                            text = "STEP ${step + 1} OF 4",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Text(
                             text = when (step) {
                                 0 -> "Account Details"
-                                1 -> "Verify Email & Mobile OTP"
+                                1 -> "Verify Phone or Email"
                                 2 -> strings.selectOccupation
                                 else -> strings.permanentLockTitle
                             },
-                            style = MaterialTheme.typography.headlineSmall,
+                            style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold),
                             color = MaterialTheme.colorScheme.onBackground
                         )
                     }
@@ -445,8 +512,29 @@ fun PermanentOccupationOnboardingScreen(
                 VayalxLanguageToggle(currentLanguage = language, onToggle = onLanguageChange)
             }
 
+            // Sleek Swiggy 4-segment monochrome progress bar
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                repeat(4) { idx ->
+                    val segColor by animateColorAsState(
+                        targetValue = if (idx <= step) MaterialTheme.colorScheme.primary else LocalVayalxColors.current.hairlineBorder,
+                        animationSpec = tween(220),
+                        label = "onboarding_progress_$idx"
+                    )
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(4.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(segColor)
+                    )
+                }
+            }
+
             // Signed-in Email bar
-            VayalxCard(containerColor = MaterialTheme.colorScheme.surfaceVariant, contentPadding = PaddingValues(14.dp)) {
+            VayalxCard(containerColor = MaterialTheme.colorScheme.surface, contentPadding = PaddingValues(14.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -471,7 +559,16 @@ fun PermanentOccupationOnboardingScreen(
                 VayalxErrorState(message = errorMessage)
             }
 
-            when (step) {
+            SwiggyDirectionalTabHost(
+                targetState = step,
+                indexOf = { it },
+                modifier = Modifier.fillMaxWidth()
+            ) { currentStep ->
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                ) {
+                when (currentStep) {
                 0 -> {
                     VayalxCard {
                         VayalxTextField(
@@ -488,10 +585,9 @@ fun PermanentOccupationOnboardingScreen(
                         VayalxTextField(
                             value = phone,
                             onValueChange = {
-                                if (it != phone) {
-                                    phoneOtpVerified = false
-                                    generatedPhoneOtp = null
-                                    phoneOtpInput = ""
+                                if (it != phone && verifiedChannel == OtpChannel.PHONE_SMS) {
+                                    contactVerified = false
+                                    verifiedChannel = null
                                 }
                                 phone = it
                             },
@@ -531,13 +627,13 @@ fun PermanentOccupationOnboardingScreen(
                         }
                         Spacer(Modifier.height(18.dp))
                         VayalxPrimaryButton(
-                            text = "Continue to OTP Verification",
-                            icon = Icons.Rounded.ArrowForward,
+                            text = "Continue to Verification",
+                            icon = Icons.AutoMirrored.Rounded.ArrowForward,
                             onClick = {
-                                val digitCount = phone.count { it.isDigit() }
+                                val normalizedPhone = OtpContactValidator.normalizeToE164Phone(phone)
                                 when {
                                     fullName.trim().length < 2 -> localError = "Please enter your full name (at least 2 characters)."
-                                    digitCount < 10 -> localError = "Please enter a valid mobile number (at least 10 digits)."
+                                    normalizedPhone == null -> localError = "Please enter a valid mobile number (at least 10 digits)."
                                     else -> {
                                         localError = null
                                         step = 1
@@ -552,177 +648,27 @@ fun PermanentOccupationOnboardingScreen(
                 }
 
                 1 -> {
-                    Text(
-                        text = "Both your Email ID and Mobile Number must be verified using OTP codes before creating your account.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    ContactOtpVerificationCard(
+                        phoneNumber = phone,
+                        onPhoneNumberChange = null,
+                        emailAddress = signedInEmail,
+                        isEmailAlreadyVerified = isEmailVerified,
+                        isVerified = contactVerified,
+                        verifiedChannel = verifiedChannel,
+                        onVerified = { channel, _ ->
+                            contactVerified = true
+                            verifiedChannel = channel
+                            localError = null
+                        }
                     )
-
-                    // Email OTP Verification Card
-                    VayalxCard {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text("1. Email OTP Verification", style = MaterialTheme.typography.titleMedium)
-                                Text(signedInEmail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                            VayalxStatusBadge(
-                                text = if (emailOtpVerified) "VERIFIED" else "PENDING",
-                                tone = if (emailOtpVerified) BadgeTone.VERIFIED else BadgeTone.PENDING
-                            )
-                        }
-                        Spacer(Modifier.height(12.dp))
-                        if (!emailOtpVerified) {
-                            VayalxSecondaryButton(
-                                text = if (generatedEmailOtp == null) "Send Email OTP" else "Resend Email OTP",
-                                onClick = {
-                                    val code = (100000 + secureRandom.nextInt(900000)).toString()
-                                    generatedEmailOtp = code
-                                    emailOtpInput = ""
-                                    emailOtpError = null
-                                    LocalNotificationHelper.notifySafe(
-                                        context = context,
-                                        id = 9101,
-                                        title = "VAYALX Email OTP",
-                                        safeBody = "Your Email verification OTP is $code"
-                                    )
-                                },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("send_email_otp_button")
-                            )
-                            if (generatedEmailOtp != null) {
-                                Spacer(Modifier.height(10.dp))
-                                Text(
-                                    text = "Email OTP dispatched to $signedInEmail (Code: $generatedEmailOtp)",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                Spacer(Modifier.height(10.dp))
-                                VayalxTextField(
-                                    value = emailOtpInput,
-                                    onValueChange = { emailOtpInput = it.filter { ch -> ch.isDigit() }.take(6); emailOtpError = null },
-                                    label = "Enter 6-digit Email OTP",
-                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                    isError = emailOtpError != null,
-                                    supportingText = emailOtpError,
-                                    modifier = Modifier.testTag("email_otp_input")
-                                )
-                                Spacer(Modifier.height(10.dp))
-                                VayalxPrimaryButton(
-                                    text = "Verify Email OTP",
-                                    onClick = {
-                                        if (emailOtpInput.trim() == generatedEmailOtp) {
-                                            emailOtpVerified = true
-                                            emailOtpError = null
-                                            localError = null
-                                        } else {
-                                            emailOtpError = "Incorrect Email OTP. Please enter the 6-digit code."
-                                        }
-                                    },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag("verify_email_otp_button")
-                                )
-                            }
-                        } else {
-                            Text(
-                                text = "Email ID verified via OTP.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-
-                    // Phone OTP Verification Card
-                    VayalxCard {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text("2. Mobile OTP Verification", style = MaterialTheme.typography.titleMedium)
-                                Text(phone.trim(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                            VayalxStatusBadge(
-                                text = if (phoneOtpVerified) "VERIFIED" else "PENDING",
-                                tone = if (phoneOtpVerified) BadgeTone.VERIFIED else BadgeTone.PENDING
-                            )
-                        }
-                        Spacer(Modifier.height(12.dp))
-                        if (!phoneOtpVerified) {
-                            VayalxSecondaryButton(
-                                text = if (generatedPhoneOtp == null) "Send Mobile OTP" else "Resend Mobile OTP",
-                                onClick = {
-                                    val code = (100000 + secureRandom.nextInt(900000)).toString()
-                                    generatedPhoneOtp = code
-                                    phoneOtpInput = ""
-                                    phoneOtpError = null
-                                    LocalNotificationHelper.notifySafe(
-                                        context = context,
-                                        id = 9102,
-                                        title = "VAYALX Mobile OTP",
-                                        safeBody = "Your Mobile verification OTP is $code"
-                                    )
-                                },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("send_phone_otp_button")
-                            )
-                            if (generatedPhoneOtp != null) {
-                                Spacer(Modifier.height(10.dp))
-                                Text(
-                                    text = "Mobile OTP dispatched to ${phone.trim()} (Code: $generatedPhoneOtp)",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                Spacer(Modifier.height(10.dp))
-                                VayalxTextField(
-                                    value = phoneOtpInput,
-                                    onValueChange = { phoneOtpInput = it.filter { ch -> ch.isDigit() }.take(6); phoneOtpError = null },
-                                    label = "Enter 6-digit Mobile OTP",
-                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                    isError = phoneOtpError != null,
-                                    supportingText = phoneOtpError,
-                                    modifier = Modifier.testTag("phone_otp_input")
-                                )
-                                Spacer(Modifier.height(10.dp))
-                                VayalxPrimaryButton(
-                                    text = "Verify Mobile OTP",
-                                    onClick = {
-                                        if (phoneOtpInput.trim() == generatedPhoneOtp) {
-                                            phoneOtpVerified = true
-                                            phoneOtpError = null
-                                            localError = null
-                                        } else {
-                                            phoneOtpError = "Incorrect Mobile OTP. Please enter the 6-digit code."
-                                        }
-                                    },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag("verify_phone_otp_button")
-                                )
-                            }
-                        } else {
-                            Text(
-                                text = "Mobile number verified via OTP.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
 
                     VayalxPrimaryButton(
                         text = "Continue to Occupation",
-                        icon = Icons.Rounded.ArrowForward,
-                        enabled = emailOtpVerified && phoneOtpVerified,
+                        icon = Icons.AutoMirrored.Rounded.ArrowForward,
+                        enabled = contactVerified,
                         onClick = {
-                            if (!emailOtpVerified || !phoneOtpVerified) {
-                                localError = "Please verify BOTH your Email OTP and Mobile OTP to continue."
+                            if (!contactVerified) {
+                                localError = "Please verify either your Mobile SMS OTP or your Email ID to continue."
                             } else {
                                 localError = null
                                 step = 2
@@ -770,7 +716,7 @@ fun PermanentOccupationOnboardingScreen(
 
                     if (selectedRole == UserRole.FARMER) {
                         VayalxCard {
-                            Text("Farmer Verification & Bank Details", style = MaterialTheme.typography.titleMedium)
+                            Text("Farmer Land Verification", style = MaterialTheme.typography.titleMedium)
                             Spacer(Modifier.height(12.dp))
                             VayalxTextField(
                                 value = farmName,
@@ -788,40 +734,6 @@ fun PermanentOccupationOnboardingScreen(
                                     landPhotoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                                 },
                                 testTag = "farmer_land_photo_upload"
-                            )
-                            Spacer(Modifier.height(16.dp))
-                            Text("Bank Account Details (Required — Admin Verified)", style = MaterialTheme.typography.titleSmall)
-                            Spacer(Modifier.height(10.dp))
-                            VayalxTextField(
-                                value = bankAccountHolderName,
-                                onValueChange = { bankAccountHolderName = it },
-                                label = "Account Holder Name",
-                                placeholder = "Name as per bank passbook",
-                                modifier = Modifier.testTag("farmer_bank_holder_input")
-                            )
-                            Spacer(Modifier.height(12.dp))
-                            VayalxTextField(
-                                value = bankName,
-                                onValueChange = { bankName = it },
-                                label = "Bank Name",
-                                placeholder = "e.g., State Bank of India",
-                                modifier = Modifier.testTag("farmer_bank_name_input")
-                            )
-                            Spacer(Modifier.height(12.dp))
-                            VayalxTextField(
-                                value = bankAccountNumber,
-                                onValueChange = { bankAccountNumber = it.filter { ch -> ch.isDigit() }.take(24) },
-                                label = "Bank Account Number",
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                modifier = Modifier.testTag("farmer_bank_account_input")
-                            )
-                            Spacer(Modifier.height(12.dp))
-                            VayalxTextField(
-                                value = bankIfscCode,
-                                onValueChange = { bankIfscCode = it.uppercase().take(16) },
-                                label = "IFSC Code",
-                                placeholder = "e.g., SBIN0001234",
-                                modifier = Modifier.testTag("farmer_bank_ifsc_input")
                             )
                         }
                     }
@@ -847,28 +759,103 @@ fun PermanentOccupationOnboardingScreen(
                         )
                     }
 
+                    if (selectedRole == UserRole.FARMER || selectedRole == UserRole.DELIVERY_PARTNER) {
+                        VayalxCard {
+                            Text(
+                                text = if (selectedRole == UserRole.FARMER) {
+                                    "Farmer Payout Bank Details (Compulsory — Admin Verified)"
+                                } else {
+                                    "Delivery Partner Payout Bank Details (Compulsory — Admin Verified)"
+                                },
+                                style = MaterialTheme.typography.titleMedium
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = "Required so VAYALX Administration can split and transfer your earnings after customer payment approval.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Spacer(Modifier.height(12.dp))
+                            VayalxTextField(
+                                value = bankAccountHolderName,
+                                onValueChange = { bankAccountHolderName = it; localError = null },
+                                label = "Account Holder Name (Compulsory)",
+                                placeholder = "Name as per bank passbook",
+                                modifier = Modifier.testTag("farmer_bank_holder_input")
+                            )
+                            Spacer(Modifier.height(10.dp))
+                            VayalxTextField(
+                                value = bankName,
+                                onValueChange = { bankName = it; localError = null },
+                                label = "Bank Name (Compulsory)",
+                                placeholder = "e.g., State Bank of India",
+                                modifier = Modifier.testTag("farmer_bank_name_input")
+                            )
+                            Spacer(Modifier.height(10.dp))
+                            VayalxTextField(
+                                value = bankAccountNumber,
+                                onValueChange = { bankAccountNumber = it.filter { ch -> ch.isDigit() }.take(18); localError = null },
+                                label = "Bank Account Number (9–18 digits)",
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                modifier = Modifier.testTag("farmer_bank_account_input")
+                            )
+                            Spacer(Modifier.height(10.dp))
+                            VayalxTextField(
+                                value = confirmBankAccountNumber,
+                                onValueChange = { confirmBankAccountNumber = it.filter { ch -> ch.isDigit() }.take(18); localError = null },
+                                label = "Confirm Bank Account Number",
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                modifier = Modifier.testTag("farmer_bank_confirm_account_input")
+                            )
+                            Spacer(Modifier.height(10.dp))
+                            VayalxTextField(
+                                value = bankIfscCode,
+                                onValueChange = { bankIfscCode = it.uppercase().filter { ch -> ch.isLetterOrDigit() }.take(11); localError = null },
+                                label = "IFSC Code (11 characters, e.g. SBIN0001234)",
+                                placeholder = "SBIN0001234",
+                                modifier = Modifier.testTag("farmer_bank_ifsc_input")
+                            )
+                            Spacer(Modifier.height(10.dp))
+                            VayalxTextField(
+                                value = bankUpiId,
+                                onValueChange = { bankUpiId = it.trim(); localError = null },
+                                label = "UPI ID (Optional, e.g. name@okicici)",
+                                placeholder = "name@okicici",
+                                modifier = Modifier.testTag("farmer_bank_upi_input")
+                            )
+                        }
+                    }
+
                     VayalxPrimaryButton(
                         text = "Review Permanent Role Lock",
-                        icon = Icons.Rounded.ArrowForward,
+                        icon = Icons.AutoMirrored.Rounded.ArrowForward,
                         enabled = selectedRole != null,
                         onClick = {
+                            val needsBank = selectedRole == UserRole.FARMER || selectedRole == UserRole.DELIVERY_PARTNER
+                            val bankValidation = if (needsBank) {
+                                PaymentValidationEngine.validatePayoutBankDetails(
+                                    PayoutBankDetailsInput(
+                                        accountHolderName = bankAccountHolderName,
+                                        bankName = bankName,
+                                        accountNumber = bankAccountNumber,
+                                        confirmAccountNumber = confirmBankAccountNumber,
+                                        ifscCode = bankIfscCode,
+                                        upiId = bankUpiId
+                                    )
+                                )
+                            } else null
+
                             when {
                                 selectedRole == null ->
                                     localError = "Please select one occupation to continue."
                                 selectedRole == UserRole.FARMER && landPhotoData.isNullOrBlank() ->
                                     localError = "Please upload your land verification photo to continue."
-                                selectedRole == UserRole.FARMER && bankAccountHolderName.trim().length < 2 ->
-                                    localError = "Please enter the bank account holder name."
-                                selectedRole == UserRole.FARMER && bankName.trim().length < 2 ->
-                                    localError = "Please enter your bank name."
-                                selectedRole == UserRole.FARMER && bankAccountNumber.trim().length < 6 ->
-                                    localError = "Please enter a valid bank account number."
-                                selectedRole == UserRole.FARMER && bankIfscCode.trim().length < 6 ->
-                                    localError = "Please enter a valid bank IFSC code."
                                 selectedRole == UserRole.DELIVERY_PARTNER && licensePhotoData.isNullOrBlank() ->
                                     localError = "Please upload your driving license photo to continue."
                                 selectedRole == UserRole.DELIVERY_PARTNER && vehiclePhotoData.isNullOrBlank() ->
                                     localError = "Please upload a photo of your delivery vehicle to continue."
+                                bankValidation != null && !bankValidation.isValid ->
+                                    localError = bankValidation.firstError ?: "Please fill valid compulsory bank payout details."
                                 else -> {
                                     lockAcknowledged = false
                                     localError = null
@@ -912,13 +899,34 @@ fun PermanentOccupationOnboardingScreen(
                         Text("Account Summary", style = MaterialTheme.typography.titleMedium)
                         Spacer(Modifier.height(10.dp))
                         Text("Name: ${fullName.trim()}", style = MaterialTheme.typography.bodyMedium)
-                        Text("Email: $signedInEmail (OTP Verified)", style = MaterialTheme.typography.bodyMedium)
-                        Text("Mobile: ${phone.trim()} (OTP Verified)", style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            text = if (verifiedChannel == OtpChannel.EMAIL) "Email: $signedInEmail (Verified)" else "Email: $signedInEmail",
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                        Text(
+                            text = if (verifiedChannel == OtpChannel.PHONE_SMS) "Mobile: ${phone.trim()} (SMS OTP Verified)" else "Mobile: ${phone.trim()}",
+                            style = MaterialTheme.typography.bodyMedium
+                        )
                         Text("District: $district", style = MaterialTheme.typography.bodyMedium)
-                        if (chosen == UserRole.FARMER) {
+                        if (chosen == UserRole.FARMER || chosen == UserRole.DELIVERY_PARTNER) {
                             Spacer(Modifier.height(6.dp))
-                            Text("Bank: ${bankName.trim()} · IFSC: ${bankIfscCode.trim()}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Text("A/C: ${bankAccountNumber.trim()} (${bankAccountHolderName.trim()})", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(
+                                "Bank: ${bankName.trim()} · IFSC: ${bankIfscCode.trim().uppercase()}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                "A/C: ${PaymentValidationEngine.maskAccountNumber(bankAccountNumber)} (${bankAccountHolderName.trim()})",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            if (bankUpiId.isNotBlank()) {
+                                Text(
+                                    "UPI: ${bankUpiId.trim().lowercase()}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                         }
                         Spacer(Modifier.height(10.dp))
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -951,8 +959,9 @@ fun PermanentOccupationOnboardingScreen(
                     VayalxPrimaryButton(
                         text = strings.confirmAndCreate,
                         loading = busy,
-                        enabled = lockAcknowledged && emailOtpVerified && phoneOtpVerified,
+                        enabled = lockAcknowledged && contactVerified,
                         onClick = {
+                            val includeBank = chosen == UserRole.FARMER || chosen == UserRole.DELIVERY_PARTNER
                             onSubmitRegistration(
                                 fullName,
                                 phone,
@@ -962,16 +971,19 @@ fun PermanentOccupationOnboardingScreen(
                                 landPhotoData,
                                 licensePhotoData,
                                 vehiclePhotoData,
-                                if (chosen == UserRole.FARMER) bankAccountHolderName else null,
-                                if (chosen == UserRole.FARMER) bankAccountNumber else null,
-                                if (chosen == UserRole.FARMER) bankIfscCode else null,
-                                if (chosen == UserRole.FARMER) bankName else null
+                                if (includeBank) bankAccountHolderName else null,
+                                if (includeBank) bankAccountNumber else null,
+                                if (includeBank) bankIfscCode else null,
+                                if (includeBank) bankName else null,
+                                if (includeBank) bankUpiId.takeIf { it.isNotBlank() } else null
                             )
                         },
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("confirm_permanent_registration_button")
                     )
+                }
+                }
                 }
             }
         }
@@ -989,16 +1001,18 @@ private fun OccupationOptionCard(
     onClick: () -> Unit
 ) {
     val border = if (selected) MaterialTheme.colorScheme.primary else LocalVayalxColors.current.hairlineBorder
-    val bg = if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f) else MaterialTheme.colorScheme.surface
+    val bg = if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f) else MaterialTheme.colorScheme.surface
     Surface(
         modifier = Modifier
             .fillMaxWidth()
+            .swiggyPressScale(0.98f)
             .testTag(testTag)
-            .clip(MaterialTheme.shapes.medium)
+            .clip(RoundedCornerShape(20.dp))
             .clickable(onClick = onClick),
-        shape = MaterialTheme.shapes.medium,
+        shape = RoundedCornerShape(20.dp),
         color = bg,
-        border = BorderStroke(if (selected) 2.dp else 1.dp, border)
+        border = BorderStroke(if (selected) 2.dp else 1.dp, border),
+        shadowElevation = if (selected || LocalVayalxColors.current.isDark) 0.dp else 2.dp
     ) {
         Row(
             modifier = Modifier.padding(16.dp),
@@ -1007,8 +1021,8 @@ private fun OccupationOptionCard(
         ) {
             Box(
                 modifier = Modifier
-                    .size(44.dp)
-                    .clip(RoundedCornerShape(12.dp))
+                    .size(46.dp)
+                    .clip(RoundedCornerShape(14.dp))
                     .background(if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant),
                 contentAlignment = Alignment.Center
             ) {
@@ -1020,8 +1034,8 @@ private fun OccupationOptionCard(
                 )
             }
             Column(modifier = Modifier.weight(1f)) {
-                Text(title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
-                Spacer(Modifier.height(2.dp))
+                Text(title, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), color = MaterialTheme.colorScheme.onSurface)
+                Spacer(Modifier.height(3.dp))
                 Text(description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             if (selected) {

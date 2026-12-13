@@ -61,6 +61,7 @@ import com.example.domain.model.isPreAuthorizedAdminEmail
 import com.example.ui.admin.AdminPortalScreen
 import com.example.ui.admin.AdminViewModel
 import com.example.ui.auth.AccountGateState
+import com.example.ui.auth.LoginIdentityVerificationGateScreen
 import com.example.ui.auth.PermanentOccupationOnboardingScreen
 import com.example.ui.auth.SessionViewModel
 import com.example.ui.auth.WelcomeAuthScreen
@@ -199,9 +200,13 @@ private fun VayalxAuthGate(
     val credentialManager = remember(context) { CredentialManager.create(context) }
 
     var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
+    var verifiedSessionUid by remember { mutableStateOf<String?>(null) }
     DisposableEffect(Unit) {
         val listener = FirebaseAuth.AuthStateListener { auth ->
             currentUser = auth.currentUser
+            if (auth.currentUser == null) {
+                verifiedSessionUid = null
+            }
         }
         Firebase.auth.addAuthStateListener(listener)
         onDispose { Firebase.auth.removeAuthStateListener(listener) }
@@ -257,6 +262,7 @@ private fun VayalxAuthGate(
             }
 
             val performSignOut: () -> Unit = {
+                verifiedSessionUid = null
                 signOutUser(credentialManager, scope) {
                     currentUser = null
                 }
@@ -339,7 +345,9 @@ private fun VayalxAuthGate(
                         errorMessage = regError,
                         language = language,
                         onLanguageChange = onLanguageChange,
-                        onSubmitRegistration = { name, phone, district, role, farmName, landPhoto, licensePhoto, vehiclePhoto, bankHolder, bankAcc, bankIfsc, bankName ->
+                        onSubmitRegistration = { name, phone, district, role, farmName, landPhoto, licensePhoto, vehiclePhoto, bankHolder, bankAcc, bankIfsc, bankName, bankUpiId ->
+                            // Step 1 of registration already verified Phone SMS OTP or Verified Email ID
+                            verifiedSessionUid = uid
                             sessionViewModel.registerPermanentAccount(
                                 fullName = name,
                                 phone = phone,
@@ -352,7 +360,8 @@ private fun VayalxAuthGate(
                                 bankAccountHolderName = bankHolder,
                                 bankAccountNumber = bankAcc,
                                 bankIfscCode = bankIfsc,
-                                bankName = bankName
+                                bankName = bankName,
+                                bankUpiId = bankUpiId
                             )
                         },
                         onSignOut = performSignOut
@@ -361,164 +370,192 @@ private fun VayalxAuthGate(
 
                 is AccountGateState.Locked -> {
                     val account = state.account
-                    // Permanent Role-Locked Navigation: Each user enters ONLY their backend-verified portal.
-                    when (account.parsedRole) {
-                        UserRole.FARMER -> {
-                            val isVerified = account.parsedVerification == VerificationStatus.VERIFIED
-                            val farmerVm: FarmerViewModel = viewModel(
-                                key = "farmer_${uid}_$isVerified",
-                                factory = viewModelFactory {
-                                    initializer {
-                                        FarmerViewModel(
-                                            farmerUid = uid,
-                                            isVerifiedFarmer = isVerified,
-                                            repository = repository,
-                                            initialDistrict = account.district.ifBlank { "Thanjavur" }
+                    // Returning non-admin users must pass out-of-band Phone SMS OTP or Verified Email check (max 3 attempts)
+                    if (account.parsedRole != UserRole.ADMIN && verifiedSessionUid != uid) {
+                        LoginIdentityVerificationGateScreen(
+                            account = account,
+                            isEmailVerified = signedInUser.isEmailVerified,
+                            language = language,
+                            onLanguageChange = onLanguageChange,
+                            onVerificationPassed = { _ -> verifiedSessionUid = uid },
+                            onSignOut = performSignOut
+                        )
+                    } else {
+                        // Permanent Role-Locked Navigation: Each user enters ONLY their backend-verified portal.
+                        when (account.parsedRole) {
+                            UserRole.FARMER -> {
+                                val isVerified = account.parsedVerification == VerificationStatus.VERIFIED
+                                val farmerVm: FarmerViewModel = viewModel(
+                                    key = "farmer_${uid}_$isVerified",
+                                    factory = viewModelFactory {
+                                        initializer {
+                                            FarmerViewModel(
+                                                farmerUid = uid,
+                                                isVerifiedFarmer = isVerified,
+                                                repository = repository,
+                                                initialDistrict = account.district.ifBlank { "Thanjavur" }
+                                            )
+                                        }
+                                    }
+                                )
+                                FarmerPortalScreen(
+                                    account = account,
+                                    viewModel = farmerVm,
+                                    notifications = notifications,
+                                    onMarkNotificationRead = sessionViewModel::markNotificationRead,
+                                    language = language,
+                                    onLanguageChange = onLanguageChange,
+                                    themeMode = themeMode,
+                                    onThemeChange = onThemeChange,
+                                    onUploadLandPhoto = { photo ->
+                                        sessionViewModel.uploadVerificationPhotos(landPhotoData = photo) { res ->
+                                            res.onSuccess {
+                                                farmerVm.postActionMessage("Land verification photo uploaded.")
+                                            }.onFailure { err ->
+                                                farmerVm.postActionMessage(err.message ?: "Failed to upload land photo.")
+                                            }
+                                        }
+                                    },
+                                    onSubmitBankDetails = { holder, bankName, accNo, ifsc, upiId ->
+                                        sessionViewModel.submitFarmerBankDetails(
+                                            accountHolderName = holder,
+                                            bankName = bankName,
+                                            accountNumber = accNo,
+                                            ifscCode = ifsc,
+                                            upiId = upiId
+                                        ) { res ->
+                                            res.onSuccess {
+                                                farmerVm.postActionMessage("Bank details submitted to Administration for verification.")
+                                            }.onFailure { err ->
+                                                farmerVm.postActionMessage(err.message ?: "Unable to submit bank details.")
+                                            }
+                                        }
+                                    },
+                                    deleteMyDataBusy = deleteMyDataBusy,
+                                    onDeleteMyData = {
+                                        sessionViewModel.deleteMyData(
+                                            role = UserRole.FARMER,
+                                            onDeleted = performSignOut,
+                                            onError = { err -> farmerVm.postActionMessage(err) }
                                         )
+                                    },
+                                    onSignOut = performSignOut
+                                )
+                            }
+
+                            UserRole.CUSTOMER -> {
+                                val customerVm: CustomerViewModel = viewModel(
+                                    key = "customer_$uid",
+                                    factory = viewModelFactory {
+                                        initializer { CustomerViewModel(uid, repository) }
                                     }
-                                }
-                            )
-                            FarmerPortalScreen(
-                                account = account,
-                                viewModel = farmerVm,
-                                notifications = notifications,
-                                onMarkNotificationRead = sessionViewModel::markNotificationRead,
-                                language = language,
-                                onLanguageChange = onLanguageChange,
-                                themeMode = themeMode,
-                                onThemeChange = onThemeChange,
-                                onUploadLandPhoto = { photo ->
-                                    sessionViewModel.uploadVerificationPhotos(landPhotoData = photo) { res ->
-                                        res.onSuccess {
-                                            farmerVm.postActionMessage("Land verification photo uploaded.")
-                                        }.onFailure { err ->
-                                            farmerVm.postActionMessage(err.message ?: "Failed to upload land photo.")
+                                )
+                                CustomerPortalScreen(
+                                    account = account,
+                                    viewModel = customerVm,
+                                    notifications = notifications,
+                                    onMarkNotificationRead = sessionViewModel::markNotificationRead,
+                                    language = language,
+                                    onLanguageChange = onLanguageChange,
+                                    themeMode = themeMode,
+                                    onThemeChange = onThemeChange,
+                                    deleteMyDataBusy = deleteMyDataBusy,
+                                    onDeleteMyData = {
+                                        sessionViewModel.deleteMyData(
+                                            role = UserRole.CUSTOMER,
+                                            onDeleted = performSignOut,
+                                            onError = { err -> customerVm.postMessage(err) }
+                                        )
+                                    },
+                                    onSignOut = performSignOut
+                                )
+                            }
+
+                            UserRole.DELIVERY_PARTNER -> {
+                                val deliveryVm: DeliveryViewModel = viewModel(
+                                    key = "delivery_$uid",
+                                    factory = viewModelFactory {
+                                        initializer { DeliveryViewModel(uid, repository) }
+                                    }
+                                )
+                                DeliveryPortalScreen(
+                                    account = account,
+                                    viewModel = deliveryVm,
+                                    notifications = notifications,
+                                    onMarkNotificationRead = sessionViewModel::markNotificationRead,
+                                    language = language,
+                                    onLanguageChange = onLanguageChange,
+                                    themeMode = themeMode,
+                                    onThemeChange = onThemeChange,
+                                    onUploadVerificationPhotos = { licensePhoto, vehiclePhoto ->
+                                        sessionViewModel.uploadVerificationPhotos(
+                                            licensePhotoData = licensePhoto,
+                                            vehiclePhotoData = vehiclePhoto
+                                        ) { res ->
+                                            res.onSuccess {
+                                                deliveryVm.postMessage("Verification document photo saved.")
+                                            }.onFailure { err ->
+                                                deliveryVm.postMessage(err.message ?: "Unable to upload verification photo.")
+                                            }
                                         }
-                                    }
-                                },
-                                onSubmitBankDetails = { holder, bankName, accNo, ifsc ->
-                                    sessionViewModel.submitFarmerBankDetails(
-                                        accountHolderName = holder,
-                                        bankName = bankName,
-                                        accountNumber = accNo,
-                                        ifscCode = ifsc
-                                    ) { res ->
-                                        res.onSuccess {
-                                            farmerVm.postActionMessage("Bank details submitted to Administration for verification.")
-                                        }.onFailure { err ->
-                                            farmerVm.postActionMessage(err.message ?: "Unable to submit bank details.")
+                                    },
+                                    onSubmitBankDetails = { holder, bankName, accNo, ifsc, upiId ->
+                                        sessionViewModel.submitFarmerBankDetails(
+                                            accountHolderName = holder,
+                                            bankName = bankName,
+                                            accountNumber = accNo,
+                                            ifscCode = ifsc,
+                                            upiId = upiId
+                                        ) { res ->
+                                            res.onSuccess {
+                                                deliveryVm.postMessage("Payout bank details submitted to Administration for verification.")
+                                            }.onFailure { err ->
+                                                deliveryVm.postMessage(err.message ?: "Unable to submit payout bank details.")
+                                            }
                                         }
+                                    },
+                                    deleteMyDataBusy = deleteMyDataBusy,
+                                    onDeleteMyData = {
+                                        sessionViewModel.deleteMyData(
+                                            role = UserRole.DELIVERY_PARTNER,
+                                            onDeleted = performSignOut,
+                                            onError = { err -> deliveryVm.postMessage(err) }
+                                        )
+                                    },
+                                    onSignOut = performSignOut
+                                )
+                            }
+
+                            UserRole.ADMIN -> {
+                                val adminVm: AdminViewModel = viewModel(
+                                    key = "admin_$uid",
+                                    factory = viewModelFactory {
+                                        initializer { AdminViewModel(account.email, repository) }
                                     }
-                                },
-                                deleteMyDataBusy = deleteMyDataBusy,
-                                onDeleteMyData = {
-                                    sessionViewModel.deleteMyData(
-                                        role = UserRole.FARMER,
-                                        onDeleted = performSignOut,
-                                        onError = { err -> farmerVm.postActionMessage(err) }
-                                    )
-                                },
-                                onSignOut = performSignOut
-                            )
-                        }
+                                )
+                                AdminPortalScreen(
+                                    account = account,
+                                    viewModel = adminVm,
+                                    language = language,
+                                    onLanguageChange = onLanguageChange,
+                                    themeMode = themeMode,
+                                    onThemeChange = onThemeChange,
+                                    deleteMyDataBusy = deleteMyDataBusy,
+                                    onDeleteMyData = {
+                                        sessionViewModel.deleteMyData(
+                                            role = UserRole.ADMIN,
+                                            onDeleted = performSignOut,
+                                            onError = { err -> adminVm.postMessage(err) }
+                                        )
+                                    },
+                                    onSignOut = performSignOut
+                                )
+                            }
 
-                        UserRole.CUSTOMER -> {
-                            val customerVm: CustomerViewModel = viewModel(
-                                key = "customer_$uid",
-                                factory = viewModelFactory {
-                                    initializer { CustomerViewModel(uid, repository) }
+                            null -> {
+                                Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+                                    VayalxErrorState(message = "Unrecognized backend role assignment.")
                                 }
-                            )
-                            CustomerPortalScreen(
-                                account = account,
-                                viewModel = customerVm,
-                                notifications = notifications,
-                                onMarkNotificationRead = sessionViewModel::markNotificationRead,
-                                language = language,
-                                onLanguageChange = onLanguageChange,
-                                themeMode = themeMode,
-                                onThemeChange = onThemeChange,
-                                deleteMyDataBusy = deleteMyDataBusy,
-                                onDeleteMyData = {
-                                    sessionViewModel.deleteMyData(
-                                        role = UserRole.CUSTOMER,
-                                        onDeleted = performSignOut,
-                                        onError = { err -> customerVm.postMessage(err) }
-                                    )
-                                },
-                                onSignOut = performSignOut
-                            )
-                        }
-
-                        UserRole.DELIVERY_PARTNER -> {
-                            val deliveryVm: DeliveryViewModel = viewModel(
-                                key = "delivery_$uid",
-                                factory = viewModelFactory {
-                                    initializer { DeliveryViewModel(uid, repository) }
-                                }
-                            )
-                            DeliveryPortalScreen(
-                                account = account,
-                                viewModel = deliveryVm,
-                                notifications = notifications,
-                                onMarkNotificationRead = sessionViewModel::markNotificationRead,
-                                language = language,
-                                onLanguageChange = onLanguageChange,
-                                themeMode = themeMode,
-                                onThemeChange = onThemeChange,
-                                onUploadVerificationPhotos = { licensePhoto, vehiclePhoto ->
-                                    sessionViewModel.uploadVerificationPhotos(
-                                        licensePhotoData = licensePhoto,
-                                        vehiclePhotoData = vehiclePhoto
-                                    ) { res ->
-                                        res.onSuccess {
-                                            deliveryVm.postMessage("Verification document photo saved.")
-                                        }.onFailure { err ->
-                                            deliveryVm.postMessage(err.message ?: "Unable to upload verification photo.")
-                                        }
-                                    }
-                                },
-                                deleteMyDataBusy = deleteMyDataBusy,
-                                onDeleteMyData = {
-                                    sessionViewModel.deleteMyData(
-                                        role = UserRole.DELIVERY_PARTNER,
-                                        onDeleted = performSignOut,
-                                        onError = { err -> deliveryVm.postMessage(err) }
-                                    )
-                                },
-                                onSignOut = performSignOut
-                            )
-                        }
-
-                        UserRole.ADMIN -> {
-                            val adminVm: AdminViewModel = viewModel(
-                                key = "admin_$uid",
-                                factory = viewModelFactory {
-                                    initializer { AdminViewModel(account.email, repository) }
-                                }
-                            )
-                            AdminPortalScreen(
-                                account = account,
-                                viewModel = adminVm,
-                                language = language,
-                                onLanguageChange = onLanguageChange,
-                                themeMode = themeMode,
-                                onThemeChange = onThemeChange,
-                                deleteMyDataBusy = deleteMyDataBusy,
-                                onDeleteMyData = {
-                                    sessionViewModel.deleteMyData(
-                                        role = UserRole.ADMIN,
-                                        onDeleted = performSignOut,
-                                        onError = { err -> adminVm.postMessage(err) }
-                                    )
-                                },
-                                onSignOut = performSignOut
-                            )
-                        }
-
-                        null -> {
-                            Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
-                                VayalxErrorState(message = "Unrecognized backend role assignment.")
                             }
                         }
                     }

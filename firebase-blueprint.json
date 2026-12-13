@@ -147,9 +147,13 @@
         "farmerId": { "type": "string" },
         "farmerName": { "type": "string" },
         "pickupDistrict": { "type": "string" },
+        "pickupLatitude": { "type": "number" },
+        "pickupLongitude": { "type": "number" },
         "customerId": { "type": "string" },
         "customerName": { "type": "string" },
         "dropAddress": { "type": "string" },
+        "dropLatitude": { "type": "number" },
+        "dropLongitude": { "type": "number" },
         "totalKg": { "type": "integer" },
         "deliveryAllocation": { "type": "number" },
         "assignedPartnerId": { "type": "string" },
@@ -161,6 +165,32 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["orderId", "groupId", "farmerId", "farmerName", "pickupDistrict", "customerId", "customerName", "dropAddress", "totalKg", "deliveryAllocation", "assignedPartnerId", "assignedPartnerName", "status", "timeline", "createdAt", "updatedAt"]
+    },
+    "LiveDeliveryLocation": {
+      "title": "LiveDeliveryLocation",
+      "description": "Real-time GPS coordinates published by the assigned delivery partner during active delivery.",
+      "type": "object",
+      "properties": {
+        "assignmentId": { "type": "string" },
+        "orderId": { "type": "string" },
+        "farmerId": { "type": "string" },
+        "customerId": { "type": "string" },
+        "partnerId": { "type": "string" },
+        "partnerName": { "type": "string" },
+        "latitude": { "type": "number" },
+        "longitude": { "type": "number" },
+        "accuracyMeters": { "type": "number" },
+        "speedMps": { "type": "number" },
+        "bearingDegrees": { "type": "number" },
+        "deliveryStatus": { "type": "string", "enum": ["ASSIGNED", "ACCEPTED", "REACHED_FARMER", "PICKED_UP", "OUT_FOR_DELIVERY", "DELIVERED", "FAILED", "CANCELLED"] },
+        "active": { "type": "boolean" },
+        "updatedAtMs": { "type": "integer" },
+        "etaMinutes": { "type": "integer" },
+        "remainingDistanceMeters": { "type": "number" },
+        "provider": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["assignmentId", "orderId", "farmerId", "customerId", "partnerId", "latitude", "longitude", "deliveryStatus", "active", "updatedAtMs", "updatedAt"]
     },
     "PaymentRecord": {
       "title": "PaymentRecord",
@@ -382,6 +412,10 @@
     "/auditLogs/{logId}": {
       "schema": { "$ref": "#/entities/AuditLog" },
       "description": "Immutable admin audit logs."
+    },
+    "/liveTracking/{assignmentId}": {
+      "schema": { "$ref": "#/entities/LiveDeliveryLocation" },
+      "description": "Real-time delivery partner GPS coordinates synchronized with farmer, customer, and admin."
     }
   }
 }
