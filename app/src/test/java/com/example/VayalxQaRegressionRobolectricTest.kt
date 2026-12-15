@@ -8,6 +8,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -113,9 +114,11 @@ class VayalxQaRegressionRobolectricTest {
             totalKg = 4,
             farmerSubtotal = 240.0,
             deliveryAllocation = 4.0,
-            grandTotal = 244.0,
+            platformFeePercent = 2.0,
+            platformFeeAmount = 4.8,
+            grandTotal = 248.8,
             deliveryAddress = "14 Gandhi Road, Thanjavur 613001",
-            paymentStatus = com.example.domain.model.PaymentStatus.AWAITING_VERIFICATION
+            paymentStatus = com.example.domain.model.PaymentStatus.PENDING
         )
 
         composeTestRule.setContent {
@@ -134,7 +137,7 @@ class VayalxQaRegressionRobolectricTest {
         composeTestRule.onNodeWithTag("order_confirmation_card").assertIsDisplayed()
         composeTestRule.onNodeWithText("Order Confirmed").assertIsDisplayed()
         composeTestRule.onNodeWithText("Order #ord98765").assertIsDisplayed()
-        composeTestRule.onNodeWithText("ESCROW HELD").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Pending").assertIsDisplayed()
 
         composeTestRule.onNodeWithTag("confirmation_track_order_button").performScrollTo().performClick()
         composeTestRule.waitForIdle()
@@ -188,14 +191,13 @@ class VayalxQaRegressionRobolectricTest {
     }
 
     @Test
-    fun onboarding_validates10DigitPhoneAndGatesRealOtpAndHidesAdministrator() {
+    fun onboarding_validates10DigitPhoneAndSkipsTwoStepVerificationAndHidesAdministrator() {
         composeTestRule.setContent {
             VayalxTheme(themeMode = VayalxAppThemeMode.WHITE) {
                 CompositionLocalProvider(LocalVayalxStrings provides stringsFor(AppLanguage.ENGLISH)) {
                     PermanentOccupationOnboardingScreen(
                         signedInEmail = "buyer@example.com",
                         signedInDisplayName = "Arun Kumar",
-                        isEmailVerified = true,
                         busy = false,
                         errorMessage = null,
                         language = AppLanguage.ENGLISH,
@@ -212,27 +214,18 @@ class VayalxQaRegressionRobolectricTest {
         composeTestRule.onNodeWithTag("register_phone_input").performTextInput("98765432")
         composeTestRule.onNodeWithTag("onboarding_next_step_1").performScrollTo().performClick()
         composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithText("Please enter a valid mobile number (at least 10 digits).").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Please enter a valid 10-digit mobile number.").assertIsDisplayed()
 
-        // Add 2 more digits -> advances to Real OTP Verification step (Phone SMS OR Email ID, either compulsory)
+        // Add 2 more digits -> advances directly to Step 2 Occupation selection (NO two-step verification / OTP)
         composeTestRule.onNodeWithTag("register_phone_input").performTextInput("10")
         composeTestRule.onNodeWithTag("onboarding_next_step_1").performScrollTo().performClick()
         composeTestRule.waitForIdle()
 
-        // Continue to Occupation is disabled until EITHER Phone SMS OTP OR Email ID is verified
-        composeTestRule.onNodeWithTag("onboarding_next_step_otp").performScrollTo().assertIsNotEnabled()
-        composeTestRule.onNodeWithTag("otp_channel_phone").performScrollTo().assertIsDisplayed()
-        composeTestRule.onNodeWithTag("otp_channel_email").performScrollTo().assertIsDisplayed()
-
-        // Switch to Email ID channel -> verified Google email allows direct progression without sending SMS OTP
-        composeTestRule.onNodeWithTag("otp_channel_email").performScrollTo().performClick()
-        composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithTag("proceed_verified_email_button").performScrollTo().performClick()
-        composeTestRule.waitForIdle()
-
-        // Now Continue to Occupation is enabled and opens Step 2
-        composeTestRule.onNodeWithTag("onboarding_next_step_otp").performScrollTo().assertIsEnabled().performClick()
-        composeTestRule.waitForIdle()
+        assertEquals(0, composeTestRule.onAllNodesWithTag("proceed_verified_email_button").fetchSemanticsNodes().size)
+        assertEquals(0, composeTestRule.onAllNodesWithTag("onboarding_next_step_otp").fetchSemanticsNodes().size)
+        composeTestRule.onNodeWithTag("role_option_farmer").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("role_option_customer").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("role_option_delivery").performScrollTo().assertIsDisplayed()
 
         // Administrator role option must not exist during onboarding
         assertEquals(0, composeTestRule.onAllNodesWithText("Administrator").fetchSemanticsNodes().size)

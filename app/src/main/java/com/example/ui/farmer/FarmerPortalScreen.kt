@@ -439,8 +439,16 @@ private fun FarmerDashboardTab(
         orders.count { it.parsedStatus in listOf(FarmerGroupStatus.PENDING, FarmerGroupStatus.ACCEPTED, FarmerGroupStatus.PREPARING, FarmerGroupStatus.READY_FOR_PICKUP, FarmerGroupStatus.PICKED_UP) }
     }
     val completedOrderCount = remember(orders) { orders.count { it.parsedStatus == FarmerGroupStatus.COMPLETED } }
-    val pendingPayout = remember(settlements) { settlements.filter { it.status == "PENDING" }.sumOf { it.amount } }
-    val completedPayout = remember(settlements) { settlements.filter { it.status == "COMPLETED" }.sumOf { it.amount } }
+    val pendingPayout = remember(settlements) {
+        settlements.filter {
+            it.parsedStatus != com.example.domain.model.SettlementStatus.SETTLED &&
+                it.parsedStatus != com.example.domain.model.SettlementStatus.REVERSED &&
+                it.parsedStatus != com.example.domain.model.SettlementStatus.FAILED
+        }.sumOf { it.amount }
+    }
+    val completedPayout = remember(settlements) {
+        settlements.filter { it.parsedStatus == com.example.domain.model.SettlementStatus.SETTLED }.sumOf { it.amount }
+    }
     val totalStockKg = remember(products) { products.filter { it.parsedStatus == ProductStatus.ACTIVE }.sumOf { it.availableKg } }
 
     val landPhotoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
@@ -477,10 +485,10 @@ private fun FarmerDashboardTab(
             SwiggyInvertedHeroCard(
                 eyebrow = "FARM PARTNER SUMMARY",
                 headline = formatInr(totalSalesInr),
-                subtitle = "${validOrders.size} valid orders · 100% direct produce value",
+                subtitle = "${validOrders.size} valid orders · 100% produce earnings (zero platform fee deduction)",
                 metrics = listOf(
-                    SwiggyHeroMetric("Admin Paid", formatInr(completedPayout)),
-                    SwiggyHeroMetric("Pending", formatInr(pendingPayout)),
+                    SwiggyHeroMetric("Settled", formatInr(completedPayout)),
+                    SwiggyHeroMetric("In Review", formatInr(pendingPayout)),
                     SwiggyHeroMetric("Active", "$activeOrderCount"),
                     SwiggyHeroMetric("Stock", "$totalStockKg kg")
                 )

@@ -55,14 +55,12 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.data.firebase.VayalxRepository
 import com.example.data.firebase.signOutUser
 import com.example.data.local.LocalNotificationHelper
-import com.example.data.remote.SupabaseAuthBridge
 import com.example.domain.model.UserRole
 import com.example.domain.model.VerificationStatus
 import com.example.domain.model.isPreAuthorizedAdminEmail
 import com.example.ui.admin.AdminPortalScreen
 import com.example.ui.admin.AdminViewModel
 import com.example.ui.auth.AccountGateState
-import com.example.ui.auth.LoginEmailVerificationGateScreen
 import com.example.ui.auth.PermanentOccupationOnboardingScreen
 import com.example.ui.auth.SessionViewModel
 import com.example.ui.auth.WelcomeAuthScreen
@@ -202,24 +200,10 @@ private fun VayalxAuthGate(
     val credentialManager = remember(context) { CredentialManager.create(context) }
 
     var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
-    var verifiedSessionUid by remember { mutableStateOf<String?>(null) }
-    var restoringSession by remember { mutableStateOf(Firebase.auth.currentUser == null) }
-    val supabaseBridge = remember(context) { SupabaseAuthBridge(context.applicationContext) }
-
-    LaunchedEffect(Unit) {
-        if (Firebase.auth.currentUser == null) {
-            runCatching { supabaseBridge.restoreSessionIfPossible() }
-            currentUser = Firebase.auth.currentUser
-        }
-        restoringSession = false
-    }
 
     DisposableEffect(Unit) {
         val listener = FirebaseAuth.AuthStateListener { auth ->
             currentUser = auth.currentUser
-            if (auth.currentUser == null) {
-                verifiedSessionUid = null
-            }
         }
         Firebase.auth.addAuthStateListener(listener)
         onDispose { Firebase.auth.removeAuthStateListener(listener) }
@@ -236,9 +220,7 @@ private fun VayalxAuthGate(
     }
 
     val signedInUser = currentUser
-    if (restoringSession) {
-        VayalxOpeningSplash(statusText = "Restoring your VAYALX session...")
-    } else if (signedInUser == null) {
+    if (signedInUser == null) {
         WelcomeAuthScreen(
             language = language,
             onLanguageChange = onLanguageChange,
@@ -259,7 +241,6 @@ private fun VayalxAuthGate(
                 if (resolvedEmail.isNotBlank()) claimEmail = resolvedEmail
                 if (claims["email_verified"] as? Boolean == true) {
                     claimEmailVerified = true
-                    verifiedSessionUid = uid
                 }
             }
         }
@@ -293,7 +274,6 @@ private fun VayalxAuthGate(
             }
 
             val performSignOut: () -> Unit = {
-                verifiedSessionUid = null
                 signOutUser(credentialManager, scope, context = context) {
                     currentUser = null
                 }
@@ -371,32 +351,26 @@ private fun VayalxAuthGate(
                     PermanentOccupationOnboardingScreen(
                         signedInEmail = claimEmail,
                         signedInDisplayName = signedInUser.displayName ?: "",
-                        isEmailVerified = claimEmailVerified,
                         busy = regBusy,
                         errorMessage = regError,
                         language = language,
                         onLanguageChange = onLanguageChange,
                         onSubmitRegistration = { name, phone, district, role, farmName, landPhoto, licensePhoto, vehiclePhoto, bankHolder, bankAcc, bankIfsc, bankName, bankUpiId ->
-                            // Step 1 of registration already verified the user's registered email address
-                            verifiedSessionUid = uid
-                            scope.launch {
-                                runCatching { supabaseBridge.syncLockedRoleWithBridge(role.apiValue) }
-                                sessionViewModel.registerPermanentAccount(
-                                    fullName = name,
-                                    phone = phone,
-                                    district = district,
-                                    role = role,
-                                    farmName = farmName,
-                                    landPhotoData = landPhoto,
-                                    licensePhotoData = licensePhoto,
-                                    vehiclePhotoData = vehiclePhoto,
-                                    bankAccountHolderName = bankHolder,
-                                    bankAccountNumber = bankAcc,
-                                    bankIfscCode = bankIfsc,
-                                    bankName = bankName,
-                                    bankUpiId = bankUpiId
-                                )
-                            }
+                            sessionViewModel.registerPermanentAccount(
+                                fullName = name,
+                                phone = phone,
+                                district = district,
+                                role = role,
+                                farmName = farmName,
+                                landPhotoData = landPhoto,
+                                licensePhotoData = licensePhoto,
+                                vehiclePhotoData = vehiclePhoto,
+                                bankAccountHolderName = bankHolder,
+                                bankAccountNumber = bankAcc,
+                                bankIfscCode = bankIfsc,
+                                bankName = bankName,
+                                bankUpiId = bankUpiId
+                            )
                         },
                         onSignOut = performSignOut
                     )
@@ -404,19 +378,8 @@ private fun VayalxAuthGate(
 
                 is AccountGateState.Locked -> {
                     val account = state.account
-                    // Returning non-admin users verify their registered email address before entering their portal
-                    if (account.parsedRole != UserRole.ADMIN && verifiedSessionUid != uid) {
-                        LoginEmailVerificationGateScreen(
-                            account = account,
-                            isEmailVerified = claimEmailVerified,
-                            language = language,
-                            onLanguageChange = onLanguageChange,
-                            onVerificationPassed = { _ -> verifiedSessionUid = uid },
-                            onSignOut = performSignOut
-                        )
-                    } else {
-                        // Permanent Role-Locked Navigation: Each user enters ONLY their backend-verified portal.
-                        when (account.parsedRole) {
+                    // Permanent Role-Locked Navigation: Google-authenticated users enter their portal directly without two-step verification.
+                    when (account.parsedRole) {
                             UserRole.FARMER -> {
                                 val isVerified = account.parsedVerification == VerificationStatus.VERIFIED
                                 val farmerVm: FarmerViewModel = viewModel(
@@ -592,7 +555,6 @@ private fun VayalxAuthGate(
                                 }
                             }
                         }
-                    }
                 }
             }
         }

@@ -17,6 +17,7 @@ import com.example.domain.model.FarmerProfile
 import com.example.domain.model.GeoPointCoord
 import com.example.domain.model.OrderRecord
 import com.example.domain.model.PaymentStatus
+import com.example.domain.model.PlatformPricingConfig
 import com.example.domain.model.PrivateUserData
 import com.example.domain.model.Product
 import com.example.domain.model.ReviewRecord
@@ -42,6 +43,8 @@ data class OrderConfirmationSummary(
     val totalKg: Int,
     val farmerSubtotal: Double,
     val deliveryAllocation: Double,
+    val platformFeePercent: Double,
+    val platformFeeAmount: Double,
     val grandTotal: Double,
     val deliveryAddress: String,
     val paymentStatus: PaymentStatus,
@@ -61,6 +64,14 @@ class CustomerViewModel(
 ) : ViewModel() {
 
     val paymentConfig: PaymentConfigStatus = paymentGateway.checkConfiguration()
+
+    val platformPricingConfig: StateFlow<PlatformPricingConfig> = repository.observePlatformPricingConfig()
+        .catch { e ->
+            val fsErr = generateSequence(e) { it.cause }.filterIsInstance<FirebaseFirestoreException>().firstOrNull()
+            if (fsErr == null && e is CancellationException) throw e
+            emit(PlatformPricingConfig())
+        }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, PlatformPricingConfig())
 
     val productsState: StateFlow<UiState<List<Product>>> = repository.observeActiveMarketplaceProducts()
         .map<List<Product>, UiState<List<Product>>> { list ->
@@ -122,12 +133,12 @@ class CustomerViewModel(
         }
     }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
-    val checkoutSnapshot: StateFlow<CheckoutPricingSnapshot?> = cartItems
-        .map { items ->
-            if (items.isEmpty()) null
-            else runCatching { DeliveryPricingEngine.calculateCheckoutSnapshot(items) }.getOrNull()
-        }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+    val checkoutSnapshot: StateFlow<CheckoutPricingSnapshot?> = combine(cartItems, platformPricingConfig) { items, pricing ->
+        if (items.isEmpty()) null
+        else runCatching {
+            DeliveryPricingEngine.calculateCheckoutSnapshot(items, pricing.clampedFeePercent)
+        }.getOrNull()
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     val ordersState: StateFlow<UiState<List<OrderRecord>>> = repository.observeCustomerOrders(customerUid)
         .map<List<OrderRecord>, UiState<List<OrderRecord>>> { list ->
@@ -221,7 +232,6 @@ class CustomerViewModel(
             return
         }
 
-        // Dismiss prior order confirmation when customer starts adding new items
         _lastOrderConfirmation.value = null
 
         val optimisticItem = CartItem(
@@ -316,18 +326,21 @@ class CustomerViewModel(
     ) {
         if (_busy.value) return
         val itemsSnapshot = cartItems.value
-        val pricingSnapshot = runCatching { DeliveryPricingEngine.calculateCheckoutSnapshot(itemsSnapshot) }.getOrNull()
+        val activeFeePercent = platformPricingConfig.value.clampedFeePercent
+        val pricingSnapshot = runCatching {
+            DeliveryPricingEngine.calculateCheckoutSnapshot(itemsSnapshot, activeFeePercent)
+        }.getOrNull()
         if (itemsSnapshot.isEmpty() || pricingSnapshot == null) {
             _message.value = "Your cart is empty."
             return
         }
         if (paymentDetails == null) {
-            _message.value = "Please complete valid payment details before placing your order."
+            _message.value = "Please complete valid UPI payment details before placing your order."
             return
         }
         val paymentValidation = PaymentValidationEngine.validateCustomerCheckoutPayment(paymentDetails)
         if (!paymentValidation.isValid) {
-            _message.value = paymentValidation.firstError ?: "Please enter valid payment details."
+            _message.value = paymentValidation.firstError ?: "Please enter valid UPI payment details."
             return
         }
         viewModelScope.launch {
@@ -349,6 +362,8 @@ class CustomerViewModel(
                     totalKg = pricingSnapshot.totalKg,
                     farmerSubtotal = pricingSnapshot.totalProductSubtotal,
                     deliveryAllocation = pricingSnapshot.totalDeliveryAllocation,
+                    platformFeePercent = pricingSnapshot.platformFeePercent,
+                    platformFeeAmount = pricingSnapshot.platformFeeAmount,
                     grandTotal = pricingSnapshot.grandTotal,
                     deliveryAddress = deliveryAddress.trim(),
                     paymentStatus = paymentStatus,
@@ -362,6 +377,26 @@ class CustomerViewModel(
 
     fun dismissOrderConfirmation() {
         _lastOrderConfirmation.value = null
+    }
+
+    fun confirmReceipt(order: OrderRecord) {
+        viewModelScope.launch {
+            val res = repository.confirmCustomerReceipt(order)
+            _message.value = res.fold(
+                onSuccess = { "Delivery receipt confirmed. Order #${order.id.take(8)} submitted for Administrator settlement review." },
+                onFailure = { it.message ?: "Could not confirm receipt." }
+            )
+        }
+    }
+
+    fun reportProductIssue(order: OrderRecord, details: String) {
+        viewModelScope.launch {
+            val res = repository.reportOrderProductIssue(order, details)
+            _message.value = res.fold(
+                onSuccess = { "Product issue & refund review logged. Settlement has been paused pending Administrator review." },
+                onFailure = { it.message ?: "Could not report product issue." }
+            )
+        }
     }
 
     fun cancelOrder(order: OrderRecord, reason: String) {

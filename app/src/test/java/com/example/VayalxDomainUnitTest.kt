@@ -2,8 +2,10 @@ package com.example
 
 import com.example.data.remote.RazorpayPaymentGateway
 import com.example.domain.engine.CropRecommendationEngine
+import com.example.domain.engine.CustomerCheckoutPaymentDetails
 import com.example.domain.engine.DeliveryPricingEngine
 import com.example.domain.engine.DeliveryWorkflowEngine
+import com.example.domain.engine.PaymentMethodType
 import com.example.domain.engine.QuantityValidationResult
 import com.example.domain.engine.SoilType
 import com.example.domain.engine.TamilNaduSeason
@@ -113,7 +115,8 @@ class VayalxDomainUnitTest {
 
         assertEquals(180.0, snapshot.totalProductSubtotal, 0.0001)
         assertEquals(2.00, snapshot.totalDeliveryAllocation, 0.0001)
-        assertEquals(182.00, snapshot.grandTotal, 0.0001)
+        assertEquals(3.60, snapshot.platformFeeAmount, 0.0001)
+        assertEquals(185.60, snapshot.grandTotal, 0.0001)
     }
 
     @Test
@@ -148,7 +151,8 @@ class VayalxDomainUnitTest {
         assertEquals(1.50, group.appliedRatePerKg, 0.0001)
         assertEquals(9.00, group.deliveryAllocation, 0.0001)
         assertEquals(570.0, group.productSubtotal, 0.0001)
-        assertEquals(579.0, snapshot.grandTotal, 0.0001)
+        assertEquals(11.40, snapshot.platformFeeAmount, 0.0001)
+        assertEquals(590.40, snapshot.grandTotal, 0.0001)
     }
 
     // ==================== 2. DELIVERY & FARMER WORKFLOW ENGINE ====================
@@ -218,13 +222,26 @@ class VayalxDomainUnitTest {
     // ==================== 4. HONEST RAZORPAY GATEWAY BOUNDARY ====================
 
     @Test
-    fun `unconfigured Razorpay gateway never fakes VERIFIED_PAID status`() = runBlocking {
+    fun `unconfigured Razorpay gateway never fakes CAPTURED status`() = runBlocking {
         val gateway = RazorpayPaymentGateway(keyId = "YOUR_RAZORPAY_KEY_ID", backendUrl = "YOUR_PAYMENT_BACKEND_URL")
         assertFalse(gateway.checkConfiguration().isFullyConfigured)
 
-        val outcome = gateway.initiateServerOrder(vayalxOrderId = "ord_test_1", grandTotalInr = 250.0)
-        assertEquals(PaymentStatus.AWAITING_GATEWAY_CONFIG, outcome.recordedStatus)
-        assertNotEquals(PaymentStatus.VERIFIED_PAID, outcome.recordedStatus)
+        val outcome = gateway.initiateUpiGatewayOrder(
+            vayalxOrderId = "ord_test_1",
+            productSubtotalInr = 240.0,
+            deliveryChargeInr = 5.0,
+            platformFeeInr = 4.8,
+            platformFeePercent = 2.0,
+            grandTotalInr = 249.8,
+            paymentDetails = CustomerCheckoutPaymentDetails(
+                method = PaymentMethodType.UPI,
+                upiId = "buyer@okicici",
+                billingPhone = "9876543210",
+                billingEmail = "buyer@vayalx.in"
+            )
+        )
+        assertEquals(PaymentStatus.CREATED, outcome.recordedStatus)
+        assertNotEquals(PaymentStatus.CAPTURED, outcome.recordedStatus)
     }
 
     // ==================== 5. QA REGRESSION EDGE CASES ====================
@@ -255,9 +272,11 @@ class VayalxDomainUnitTest {
 
         val expectedSubtotal = 30.0 + 240.0 + 560.0
         val expectedDelivery = 0.50 + 4.00 + 10.50
+        val expectedPlatformFee = DeliveryPricingEngine.calculatePlatformFee(expectedSubtotal, 2.0)
         assertEquals(expectedSubtotal, snapshot.totalProductSubtotal, 0.0001)
         assertEquals(expectedDelivery, snapshot.totalDeliveryAllocation, 0.0001)
-        assertEquals(expectedSubtotal + expectedDelivery, snapshot.grandTotal, 0.0001)
+        assertEquals(expectedPlatformFee, snapshot.platformFeeAmount, 0.0001)
+        assertEquals(expectedSubtotal + expectedDelivery + expectedPlatformFee, snapshot.grandTotal, 0.0001)
     }
 
     @Test

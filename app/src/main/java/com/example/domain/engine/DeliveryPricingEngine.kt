@@ -11,11 +11,18 @@ data class FarmerPricingGroup(
     val totalKg: Int,
     val appliedRatePerKg: Double,
     val deliveryAllocation: Double,
-    val productSubtotal: Double
+    val productSubtotal: Double,
+    val platformFeePercent: Double = DeliveryPricingEngine.DEFAULT_PLATFORM_FEE_PERCENT,
+    val platformFeeAmount: Double = DeliveryPricingEngine.calculatePlatformFee(productSubtotal, platformFeePercent)
 ) {
-    /** Farmers always receive 100% of their product subtotal with zero delivery deduction. */
+    /** Farmers always receive 100% of their product subtotal — platform fee is NEVER deducted from farmers. */
     val farmerPayoutAmount: Double get() = productSubtotal
-    val groupTotalPayable: Double get() = roundCurrency(productSubtotal + deliveryAllocation)
+
+    /** Delivery partners always receive 100% of the delivery allocation — platform fee is NEVER deducted from delivery partners. */
+    val deliveryPartnerPayoutAmount: Double get() = deliveryAllocation
+
+    /** Consolidated customer total for this farmer group = Product Subtotal + Delivery Allocation + VAYALX Platform Fee. */
+    val groupTotalPayable: Double get() = roundCurrency(productSubtotal + deliveryAllocation + platformFeeAmount)
 }
 
 data class CheckoutPricingSnapshot(
@@ -23,6 +30,8 @@ data class CheckoutPricingSnapshot(
     val totalKg: Int,
     val totalProductSubtotal: Double,
     val totalDeliveryAllocation: Double,
+    val platformFeePercent: Double,
+    val platformFeeAmount: Double,
     val grandTotal: Double
 )
 
@@ -32,19 +41,43 @@ sealed class QuantityValidationResult {
 }
 
 /**
- * Centralized VAYALX Delivery Pricing Engine.
+ * Centralized VAYALX Three-Party Delivery & Platform Fee Pricing Engine.
  *
- * Rules:
+ * Policy Rules:
  * - Only whole-kilogram quantities >= 1 kg are allowed. Decimal quantities are rejected.
- * - Calculate delivery allocation independently for each farmer's product group.
- * - Never combine quantities from different farmers to determine a rate slab:
+ * - Calculate delivery allocation independently for each farmer's product group:
  *     1–3 kg  -> ₹0.50 / kg
  *     4–5 kg  -> ₹1.00 / kg
  *     6+ kg   -> ₹1.50 / kg
- * - Delivery Allocation = totalKg * appliedRatePerKg.
- * - Farmer receives 100% of productSubtotal; deliveryAllocation is accounted separately.
+ * - VAYALX Platform Fee is configurable strictly between 1.0% and 3.0% of the product subtotal.
+ * - Customer pays one consolidated UPI amount: Product Subtotal + Delivery Charge + VAYALX Platform Fee.
+ * - Three-party allocation:
+ *     1. Farmer Earnings           = 100% of Product Subtotal (ZERO platform fee deduction)
+ *     2. Delivery Partner Earnings = 100% of Delivery Charge  (ZERO platform fee deduction)
+ *     3. VAYALX Platform Revenue   = Platform Fee (1%–3% of Product Subtotal)
  */
 object DeliveryPricingEngine {
+
+    const val MIN_PLATFORM_FEE_PERCENT: Double = 1.0
+    const val MAX_PLATFORM_FEE_PERCENT: Double = 3.0
+    const val DEFAULT_PLATFORM_FEE_PERCENT: Double = 2.0
+
+    fun validatePlatformFeePercent(platformFeePercent: Double): Double {
+        require(platformFeePercent.isFinite()) { "Platform fee percentage must be a finite number." }
+        require(platformFeePercent in MIN_PLATFORM_FEE_PERCENT..MAX_PLATFORM_FEE_PERCENT) {
+            "VAYALX Platform Fee must be configured between $MIN_PLATFORM_FEE_PERCENT% and $MAX_PLATFORM_FEE_PERCENT% (got $platformFeePercent%)."
+        }
+        return roundCurrency(platformFeePercent)
+    }
+
+    fun calculatePlatformFee(
+        productSubtotal: Double,
+        platformFeePercent: Double = DEFAULT_PLATFORM_FEE_PERCENT
+    ): Double {
+        require(productSubtotal >= 0.0) { "Product subtotal cannot be negative." }
+        val validPercent = validatePlatformFeePercent(platformFeePercent)
+        return roundCurrency(productSubtotal * (validPercent / 100.0))
+    }
 
     fun validateWholeKgInput(rawInput: String): QuantityValidationResult {
         val trimmed = rawInput.trim()
@@ -76,8 +109,12 @@ object DeliveryPricingEngine {
         return roundCurrency(totalKgFromSingleFarmer * rate)
     }
 
-    fun calculateCheckoutSnapshot(cartItems: List<CartItem>): CheckoutPricingSnapshot {
+    fun calculateCheckoutSnapshot(
+        cartItems: List<CartItem>,
+        platformFeePercent: Double = DEFAULT_PLATFORM_FEE_PERCENT
+    ): CheckoutPricingSnapshot {
         require(cartItems.isNotEmpty()) { "Cart cannot be empty." }
+        val validatedFeePercent = validatePlatformFeePercent(platformFeePercent)
         cartItems.forEach { item ->
             require(item.quantityKg >= 1) { "Each cart item must have quantityKg >= 1 (got ${item.quantityKg})." }
             require(item.pricePerKg > 0.0) { "Product price per kg must be > 0." }
@@ -92,6 +129,7 @@ object DeliveryPricingEngine {
                 val appliedRate = ratePerKgForFarmerQuantity(farmerKg)
                 val deliveryAllocation = roundCurrency(farmerKg * appliedRate)
                 val productSubtotal = roundCurrency(farmerItems.sumOf { it.pricePerKg * it.quantityKg })
+                val groupPlatformFee = calculatePlatformFee(productSubtotal, validatedFeePercent)
                 val first = farmerItems.first()
                 FarmerPricingGroup(
                     farmerId = farmerId,
@@ -101,20 +139,25 @@ object DeliveryPricingEngine {
                     totalKg = farmerKg,
                     appliedRatePerKg = appliedRate,
                     deliveryAllocation = deliveryAllocation,
-                    productSubtotal = productSubtotal
+                    productSubtotal = productSubtotal,
+                    platformFeePercent = validatedFeePercent,
+                    platformFeeAmount = groupPlatformFee
                 )
             }
 
         val totalKg = groups.sumOf { it.totalKg }
         val totalSubtotal = roundCurrency(groups.sumOf { it.productSubtotal })
         val totalDelivery = roundCurrency(groups.sumOf { it.deliveryAllocation })
-        val grandTotal = roundCurrency(totalSubtotal + totalDelivery)
+        val totalPlatformFee = roundCurrency(groups.sumOf { it.platformFeeAmount })
+        val grandTotal = roundCurrency(totalSubtotal + totalDelivery + totalPlatformFee)
 
         return CheckoutPricingSnapshot(
             farmerGroups = groups,
             totalKg = totalKg,
             totalProductSubtotal = totalSubtotal,
             totalDeliveryAllocation = totalDelivery,
+            platformFeePercent = validatedFeePercent,
+            platformFeeAmount = totalPlatformFee,
             grandTotal = grandTotal
         )
     }

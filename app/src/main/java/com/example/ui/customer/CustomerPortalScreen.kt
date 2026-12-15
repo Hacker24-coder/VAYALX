@@ -192,11 +192,13 @@ fun CustomerPortalScreen(
     }
 
     val unreadCount = remember(notifications) { notifications.count { !it.read } }
+    val pricingConfig by viewModel.platformPricingConfig.collectAsStateWithLifecycle()
     val cartBadgeCount = remember(cartItems) { cartItems.sumOf { it.quantityKg } }
-    val floatingCartTotal = remember(cartItems) {
+    val floatingCartTotal = remember(cartItems, pricingConfig) {
         if (cartItems.isEmpty()) 0.0
-        else runCatching { DeliveryPricingEngine.calculateCheckoutSnapshot(cartItems).grandTotal }
-            .getOrElse { cartItems.sumOf { it.pricePerKg * it.quantityKg } }
+        else runCatching {
+            DeliveryPricingEngine.calculateCheckoutSnapshot(cartItems, pricingConfig.clampedFeePercent).grandTotal
+        }.getOrElse { cartItems.sumOf { it.pricePerKg * it.quantityKg } }
     }
     val tabs = CustomerTab.entries
     val navDestinations = remember(cartBadgeCount) {
@@ -321,6 +323,8 @@ fun CustomerPortalScreen(
                                     orderGroups = orderGroups,
                                     deliveries = deliveries,
                                     onOpenLiveTracking = { assignment -> trackedDelivery = assignment },
+                                    onConfirmReceipt = { order -> viewModel.confirmReceipt(order) },
+                                    onReportProductIssue = { order, details -> viewModel.reportProductIssue(order, details) },
                                     onCancelOrder = { order, reason -> viewModel.cancelOrder(order, reason) },
                                     onRequestRefund = { order, reason -> viewModel.requestRefund(order, reason) }
                                 )
@@ -738,10 +742,14 @@ internal fun CustomerCartCheckoutTab(
     var showDropPinDialog by remember { mutableStateOf(false) }
     var showPaymentGatewayDialog by remember { mutableStateOf(false) }
 
+    val pricingConfig by viewModel.platformPricingConfig.collectAsStateWithLifecycle()
+
     // Synchronous fallback prevents any blank/empty flash while switching tabs
-    val effectiveSnapshot = snapshot ?: remember(cartItems) {
+    val effectiveSnapshot = snapshot ?: remember(cartItems, pricingConfig) {
         if (cartItems.isEmpty()) null
-        else runCatching { DeliveryPricingEngine.calculateCheckoutSnapshot(cartItems) }.getOrNull()
+        else runCatching {
+            DeliveryPricingEngine.calculateCheckoutSnapshot(cartItems, pricingConfig.clampedFeePercent)
+        }.getOrNull()
     }
 
     if (cartItems.isEmpty()) {
@@ -792,7 +800,7 @@ internal fun CustomerCartCheckoutTab(
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Outlined.Info, contentDescription = null, tint = LocalVayalxColors.current.infoFg)
                     Text(
-                        text = "Admin Escrow Protection: Customer payments arrive with VAYALX Administration first. After admin approval, funds split directly to the Farmer and Delivery Partner.",
+                        text = "Prepaid UPI Only · Delivery partners do not collect customer payments. VAYALX Platform Fee (${effectiveSnapshot.platformFeePercent}%) is never deducted from the Farmer or Delivery Partner.",
                         style = MaterialTheme.typography.bodySmall,
                         color = LocalVayalxColors.current.infoFg
                     )
@@ -933,14 +941,15 @@ internal fun CustomerCartCheckoutTab(
                         .testTag("checkout_confirm_pin_button")
                 )
                 Spacer(Modifier.height(14.dp))
-                VayalxKeyValueRow("Item Total (100% to Farmers)", formatInr(effectiveSnapshot.totalProductSubtotal))
-                VayalxKeyValueRow("Delivery Fee Allocation", formatInr(effectiveSnapshot.totalDeliveryAllocation))
+                VayalxKeyValueRow("Product Subtotal (100% to Farmers)", formatInr(effectiveSnapshot.totalProductSubtotal))
+                VayalxKeyValueRow("Delivery Charge (100% to Partners)", formatInr(effectiveSnapshot.totalDeliveryAllocation))
+                VayalxKeyValueRow("VAYALX Platform Fee (${effectiveSnapshot.platformFeePercent}%)", formatInr(effectiveSnapshot.platformFeeAmount))
                 SwiggyDashedDivider(Modifier.padding(vertical = 8.dp))
-                VayalxKeyValueRow("To Pay", formatInr(effectiveSnapshot.grandTotal), emphasized = true)
+                VayalxKeyValueRow("Consolidated Total (UPI Only)", formatInr(effectiveSnapshot.grandTotal), emphasized = true)
                 Spacer(Modifier.height(16.dp))
 
                 VayalxPrimaryButton(
-                    text = "Proceed to Pay · ${formatInr(effectiveSnapshot.grandTotal)}",
+                    text = "Pay via UPI · ${formatInr(effectiveSnapshot.grandTotal)}",
                     loading = busy,
                     onClick = {
                         if (deliveryAddress.trim().length < 5) {
@@ -961,6 +970,8 @@ internal fun CustomerCartCheckoutTab(
             account = account,
             farmerSubtotal = effectiveSnapshot.totalProductSubtotal,
             deliveryAllocation = effectiveSnapshot.totalDeliveryAllocation,
+            platformFeePercent = effectiveSnapshot.platformFeePercent,
+            platformFeeAmount = effectiveSnapshot.platformFeeAmount,
             grandTotal = effectiveSnapshot.grandTotal,
             paymentConfig = viewModel.paymentConfig,
             busy = busy,
@@ -1028,12 +1039,19 @@ internal fun OrderConfirmationCartView(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        VayalxStatusBadge("ESCROW HELD", BadgeTone.INFO)
+                        VayalxStatusBadge(
+                            text = summary.paymentStatus.labelEn,
+                            tone = if (summary.paymentStatus == com.example.domain.model.PaymentStatus.CAPTURED) BadgeTone.VERIFIED else BadgeTone.INFO
+                        )
                     }
 
                     Spacer(Modifier.height(14.dp))
                     Text(
-                        text = "Your payment has been routed to VAYALX Administration Escrow. Once verified and approved by Administration, funds split directly to the Farmer and Delivery Partner.",
+                        text = if (summary.paymentStatus == com.example.domain.model.PaymentStatus.CAPTURED) {
+                            "Your UPI payment is confirmed by the gateway. Settlements are released to the Farmer and Delivery Partner only after delivery confirmation and Administrator approval."
+                        } else {
+                            "UPI order created and awaiting verified payment gateway confirmation. Do not hand cash to the delivery partner."
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -1042,10 +1060,11 @@ internal fun OrderConfirmationCartView(
                     SwiggyDashedDivider(Modifier.padding(vertical = 4.dp))
                     Spacer(Modifier.height(6.dp))
                     VayalxKeyValueRow("Produce Quantity", "${summary.itemCount} items · ${summary.totalKg} kg")
-                    VayalxKeyValueRow("Farmer Share (100% Produce)", formatInr(summary.farmerSubtotal))
-                    VayalxKeyValueRow("Delivery Partner Share", formatInr(summary.deliveryAllocation))
+                    VayalxKeyValueRow("Product Subtotal (100% Farmer)", formatInr(summary.farmerSubtotal))
+                    VayalxKeyValueRow("Delivery Charge (100% Partner)", formatInr(summary.deliveryAllocation))
+                    VayalxKeyValueRow("VAYALX Platform Fee (${summary.platformFeePercent}%)", formatInr(summary.platformFeeAmount))
                     SwiggyDashedDivider(Modifier.padding(vertical = 6.dp))
-                    VayalxKeyValueRow("Total Payable", formatInr(summary.grandTotal), emphasized = true)
+                    VayalxKeyValueRow("Consolidated Total Paid (UPI)", formatInr(summary.grandTotal), emphasized = true)
                     if (!summary.paymentMethodSummary.isNullOrBlank()) {
                         Spacer(Modifier.height(6.dp))
                         VayalxKeyValueRow("Payment Method", summary.paymentMethodSummary, monoValue = false)
@@ -1077,9 +1096,13 @@ private fun CustomerOrdersTab(
     orderGroups: List<FarmerOrderGroup>,
     deliveries: List<DeliveryAssignment>,
     onOpenLiveTracking: (DeliveryAssignment) -> Unit,
+    onConfirmReceipt: (OrderRecord) -> Unit,
+    onReportProductIssue: (OrderRecord, String) -> Unit,
     onCancelOrder: (OrderRecord, String) -> Unit,
     onRequestRefund: (OrderRecord, String) -> Unit
 ) {
+    var issueOrderTarget by remember { mutableStateOf<OrderRecord?>(null) }
+
     when (ordersState) {
         UiState.Loading -> VayalxLoadingState("Loading your order history...")
         is UiState.Error -> Box(Modifier.padding(16.dp)) { VayalxErrorState(ordersState.message) }
@@ -1089,7 +1112,7 @@ private fun CustomerOrdersTab(
                 Box(Modifier.padding(16.dp)) {
                     VayalxEmptyState(
                         title = "No Orders Placed Yet",
-                        description = "Track your multi-farmer produce orders and live 7-stage delivery progress here."
+                        description = "Track your prepaid UPI orders, live delivery progress, and receipt confirmations here."
                     )
                 }
             } else {
@@ -1100,6 +1123,10 @@ private fun CustomerOrdersTab(
                     items(orders, key = { it.id }) { order ->
                         val groups = orderGroups.filter { it.orderId == order.id }
                         val orderDeliveries = deliveries.filter { it.orderId == order.id }
+                        val parsedOrderStatus = order.parsedOrderStatus
+                        val parsedPaymentStatus = order.parsedPaymentStatus
+                        val parsedSettlementStatus = order.parsedSettlementStatus
+
                         VayalxCard {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -1108,37 +1135,40 @@ private fun CustomerOrdersTab(
                             ) {
                                 Text("Order #${order.id.take(8)}", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
                                 VayalxStatusBadge(
-                                    text = order.orderStatus,
-                                    tone = when (order.parsedOrderStatus) {
-                                        OrderStatus.COMPLETED -> BadgeTone.VERIFIED
-                                        OrderStatus.CANCELLED -> BadgeTone.ERROR
+                                    text = parsedOrderStatus.labelEn,
+                                    tone = when (parsedOrderStatus) {
+                                        OrderStatus.DELIVERED -> BadgeTone.VERIFIED
+                                        OrderStatus.CANCELLED, OrderStatus.DISPUTED -> BadgeTone.ERROR
                                         else -> BadgeTone.INFO
                                     }
                                 )
                             }
-                            if (order.parsedOrderStatus != OrderStatus.CANCELLED) {
-                                val currentStage = remember(order.orderStatus, order.paymentStatus, orderDeliveries) {
+                            if (parsedOrderStatus != OrderStatus.CANCELLED && parsedOrderStatus != OrderStatus.DISPUTED) {
+                                val currentStage = remember(parsedOrderStatus, parsedPaymentStatus, orderDeliveries) {
                                     val deliveryStatuses = orderDeliveries.map { it.parsedStatus }
                                     when {
-                                        order.parsedOrderStatus == OrderStatus.COMPLETED || deliveryStatuses.any { it == DeliveryStatus.DELIVERED } -> 4
-                                        deliveryStatuses.any { it == DeliveryStatus.OUT_FOR_DELIVERY || it == DeliveryStatus.PICKED_UP } -> 3
-                                        deliveryStatuses.any { it == DeliveryStatus.ASSIGNED || it == DeliveryStatus.ACCEPTED || it == DeliveryStatus.REACHED_FARMER } -> 2
-                                        order.paymentStatus.contains("VERIFIED", ignoreCase = true) || order.parsedOrderStatus == OrderStatus.CONFIRMED -> 1
+                                        parsedOrderStatus == OrderStatus.DELIVERED || deliveryStatuses.any { it == DeliveryStatus.DELIVERED } -> 4
+                                        parsedOrderStatus == OrderStatus.OUT_FOR_DELIVERY || deliveryStatuses.any { it == DeliveryStatus.OUT_FOR_DELIVERY || it == DeliveryStatus.PICKED_UP } -> 3
+                                        parsedOrderStatus == OrderStatus.PREPARING || parsedOrderStatus == OrderStatus.AWAITING_PICKUP || deliveryStatuses.any { it == DeliveryStatus.ASSIGNED || it == DeliveryStatus.ACCEPTED || it == DeliveryStatus.REACHED_FARMER } -> 2
+                                        parsedPaymentStatus == com.example.domain.model.PaymentStatus.CAPTURED || parsedOrderStatus == OrderStatus.ACCEPTED -> 1
                                         else -> 0
                                     }
                                 }
                                 Spacer(Modifier.height(12.dp))
                                 SwiggyOrderProgressRail(
-                                    stages = listOf("Placed", "Escrow", "Packed", "On Way", "Done"),
+                                    stages = listOf("UPI Paid", "Accepted", "Packed", "On Way", "Delivered"),
                                     currentStageIndex = currentStage
                                 )
                             }
                             Spacer(Modifier.height(10.dp))
                             SwiggyDashedDivider(Modifier.padding(vertical = 4.dp))
-                            VayalxKeyValueRow("Payment Status", order.paymentStatus.replace('_', ' '), monoValue = false)
+                            VayalxKeyValueRow("Payment Status (UPI)", parsedPaymentStatus.labelEn, monoValue = false)
+                            VayalxKeyValueRow("Order Status", parsedOrderStatus.labelEn, monoValue = false)
+                            VayalxKeyValueRow("Settlement Status", parsedSettlementStatus.labelEn, monoValue = false)
                             VayalxKeyValueRow("Product Subtotal", formatInr(order.totalProductSubtotal))
-                            VayalxKeyValueRow("Delivery Allocation", formatInr(order.totalDeliveryAllocation))
-                            VayalxKeyValueRow("Total Payable", formatInr(order.grandTotal), emphasized = true)
+                            VayalxKeyValueRow("Delivery Charge", formatInr(order.totalDeliveryAllocation))
+                            VayalxKeyValueRow("VAYALX Platform Fee (${order.platformFeePercent}%)", formatInr(order.platformFeeAmount))
+                            VayalxKeyValueRow("Consolidated Total", formatInr(order.grandTotal), emphasized = true)
 
                             if (groups.isNotEmpty()) {
                                 SwiggyDashedDivider(Modifier.padding(vertical = 8.dp))
@@ -1165,7 +1195,34 @@ private fun CustomerOrdersTab(
                                 }
                             }
 
-                            if (order.parsedOrderStatus == OrderStatus.PLACED || order.parsedOrderStatus == OrderStatus.CONFIRMED) {
+                            // Customer Receipt Confirmation (Step 9 of Controlled Settlement Lifecycle)
+                            if (parsedOrderStatus == OrderStatus.DELIVERED && !order.customerReceiptConfirmed) {
+                                Spacer(Modifier.height(10.dp))
+                                VayalxPrimaryButton(
+                                    text = "Confirm Delivery Receipt",
+                                    onClick = { onConfirmReceipt(order) },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("customer_confirm_receipt_${order.id}")
+                                )
+                            } else if (order.customerReceiptConfirmed) {
+                                Spacer(Modifier.height(8.dp))
+                                VayalxStatusBadge("Receipt Confirmed", BadgeTone.VERIFIED)
+                            }
+
+                            // Report Product Issue (links complaint + refund review & pauses settlement)
+                            if (parsedOrderStatus == OrderStatus.OUT_FOR_DELIVERY || parsedOrderStatus == OrderStatus.DELIVERED) {
+                                Spacer(Modifier.height(8.dp))
+                                VayalxSecondaryButton(
+                                    text = "Report Product Issue / Refund Review",
+                                    onClick = { issueOrderTarget = order },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("customer_report_issue_${order.id}")
+                                )
+                            }
+
+                            if (parsedOrderStatus == OrderStatus.AWAITING_FARMER || parsedOrderStatus == OrderStatus.ACCEPTED) {
                                 Spacer(Modifier.height(10.dp))
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     VayalxSecondaryButton(
@@ -1186,6 +1243,67 @@ private fun CustomerOrdersTab(
             }
         }
     }
+
+    issueOrderTarget?.let { target ->
+        ProductIssueReportDialog(
+            orderId = target.id,
+            onDismiss = { issueOrderTarget = null },
+            onSubmit = { details ->
+                issueOrderTarget = null
+                onReportProductIssue(target, details)
+            }
+        )
+    }
+}
+
+@Composable
+private fun ProductIssueReportDialog(
+    orderId: String,
+    onDismiss: () -> Unit,
+    onSubmit: (String) -> Unit
+) {
+    var details by remember { mutableStateOf("") }
+    var errorText by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Report Product Issue") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Order #${orderId.take(8)} · Submitting a product issue pauses settlement release and creates a linked complaint & refund review for VAYALX Administration.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                if (!errorText.isNullOrBlank()) {
+                    VayalxErrorState(errorText!!)
+                }
+                VayalxTextField(
+                    value = details,
+                    onValueChange = { details = it; errorText = null },
+                    label = "Describe the product quality or quantity issue",
+                    singleLine = false,
+                    maxLines = 4,
+                    modifier = Modifier.testTag("product_issue_details_input")
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    if (details.trim().length < 5) {
+                        errorText = "Please describe the product issue (at least 5 characters)."
+                    } else {
+                        onSubmit(details.trim())
+                    }
+                },
+                modifier = Modifier.testTag("product_issue_submit_button")
+            ) { Text("Submit Issue") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
 }
 
 @Composable

@@ -539,11 +539,11 @@ fun FarmerProfileEarningsTab(
 
         item {
             VayalxCard {
-                Text("Admin-Approved Payouts", style = MaterialTheme.typography.titleMedium)
+                Text("Controlled Settlements (100% Produce Earnings)", style = MaterialTheme.typography.titleMedium)
                 Spacer(Modifier.height(8.dp))
                 if (settlements.isEmpty()) {
                     Text(
-                        "Customer payments arrive with Administration first and split to your bank account once approved.",
+                        "You receive 100% of your produce subtotal with zero platform fee deducted. Transfers are released after delivery confirmation and Administrator settlement approval.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -551,7 +551,7 @@ fun FarmerProfileEarningsTab(
                     settlements.forEachIndexed { idx, s ->
                         if (idx > 0) VayalxDivider()
                         VayalxKeyValueRow(
-                            label = "Order #${s.orderId.take(8)} (${s.status})",
+                            label = "Order #${s.orderId.take(8)} (${s.parsedStatus.labelEn})",
                             value = formatInr(s.amount)
                         )
                     }

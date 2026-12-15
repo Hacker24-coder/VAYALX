@@ -2,7 +2,9 @@ package com.example.data.remote
 
 import com.example.BuildConfig
 import com.example.domain.engine.CustomerCheckoutPaymentDetails
+import com.example.domain.engine.PaymentValidationEngine
 import com.example.domain.model.PaymentStatus
+import com.example.domain.model.SettlementStatus
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 import com.squareup.moshi.JsonClass
@@ -13,45 +15,55 @@ import okhttp3.OkHttpClient
 import retrofit2.Retrofit
 import retrofit2.converter.moshi.MoshiConverterFactory
 import retrofit2.http.Body
+import retrofit2.http.GET
 import retrofit2.http.Header
 import retrofit2.http.POST
+import retrofit2.http.Path
 import java.util.concurrent.TimeUnit
 
 @JsonClass(generateAdapter = true)
-data class CreateGatewayOrderRequest(
+data class CreateUpiGatewayOrderRequest(
     val vayalxOrderId: String,
     val amountInPaise: Long,
+    val productSubtotalPaise: Long,
+    val deliveryChargePaise: Long,
+    val platformFeePaise: Long,
+    val platformFeePercent: Double,
     val currency: String = "INR",
     val paymentMethod: String = "UPI",
-    val payerInstrumentSummary: String = "",
+    val upiOnly: Boolean = true,
+    val disableCod: Boolean = true,
+    val disableCards: Boolean = true,
+    val disableNetBanking: Boolean = true,
+    val payerUpiId: String = "",
     val billingPhone: String = "",
     val billingEmail: String = ""
 )
 
 @JsonClass(generateAdapter = true)
-data class CreateGatewayOrderResponse(
+data class CreateUpiGatewayOrderResponse(
     val razorpayOrderId: String,
     val status: String,
     val checkoutUrl: String? = null
 )
 
 @JsonClass(generateAdapter = true)
-data class VerifyPaymentRequest(
+data class VerifyUpiPaymentRequest(
     val vayalxOrderId: String,
-    val razorpayOrderId: String,
-    val razorpayPaymentId: String,
-    val razorpaySignature: String
+    val razorpayOrderId: String?
 )
 
 @JsonClass(generateAdapter = true)
-data class VerifyPaymentResponse(
+data class VerifyUpiPaymentResponse(
     val verified: Boolean,
     val status: String,
+    val razorpayPaymentId: String? = null,
+    val webhookEventId: String? = null,
     val message: String? = null
 )
 
 @JsonClass(generateAdapter = true)
-data class SplitRecipientInstruction(
+data class RouteTransferRecipient(
     val recipientId: String,
     val recipientRole: String,
     val amountInPaise: Long,
@@ -62,39 +74,82 @@ data class SplitRecipientInstruction(
 )
 
 @JsonClass(generateAdapter = true)
-data class DisburseEscrowSplitRequest(
+data class InitiateRouteTransferRequest(
     val vayalxOrderId: String,
     val paymentId: String,
     val gatewayOrderId: String?,
+    val idempotencyKey: String,
     val approvedByAdminEmail: String,
-    val recipients: List<SplitRecipientInstruction>
+    val decisionReason: String,
+    val farmerAllocationPaise: Long,
+    val deliveryAllocationPaise: Long,
+    val platformFeePaise: Long,
+    val recipients: List<RouteTransferRecipient>
 )
 
 @JsonClass(generateAdapter = true)
-data class DisburseEscrowSplitResponse(
-    val disbursed: Boolean,
+data class InitiateRouteTransferResponse(
+    val accepted: Boolean,
+    val transferStatus: String,
     val batchTransferId: String? = null,
     val message: String? = null
 )
 
+@JsonClass(generateAdapter = true)
+data class TransferStatusResponse(
+    val transferId: String,
+    val transferStatus: String,
+    val webhookVerified: Boolean = false,
+    val message: String? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class InitiateUpiRefundRequest(
+    val vayalxOrderId: String,
+    val paymentId: String,
+    val gatewayPaymentId: String?,
+    val amountInPaise: Long,
+    val reason: String
+)
+
+@JsonClass(generateAdapter = true)
+data class InitiateUpiRefundResponse(
+    val accepted: Boolean,
+    val gatewayRefundId: String? = null,
+    val status: String,
+    val message: String? = null
+)
+
 interface PaymentBackendApi {
-    @POST("payments/create-order")
-    suspend fun createOrder(
+    @POST("payments/upi/create-order")
+    suspend fun createUpiOrder(
         @Header("Authorization") bearerToken: String,
-        @Body request: CreateGatewayOrderRequest
-    ): CreateGatewayOrderResponse
+        @Body request: CreateUpiGatewayOrderRequest
+    ): CreateUpiGatewayOrderResponse
 
-    @POST("payments/verify")
-    suspend fun verifyPayment(
+    @POST("payments/upi/verify-status")
+    suspend fun verifyUpiPaymentStatus(
         @Header("Authorization") bearerToken: String,
-        @Body request: VerifyPaymentRequest
-    ): VerifyPaymentResponse
+        @Body request: VerifyUpiPaymentRequest
+    ): VerifyUpiPaymentResponse
 
-    @POST("payouts/disburse-split")
-    suspend fun disburseEscrowSplit(
+    @POST("payouts/route-transfers")
+    suspend fun initiateRouteTransfers(
         @Header("Authorization") bearerToken: String,
-        @Body request: DisburseEscrowSplitRequest
-    ): DisburseEscrowSplitResponse
+        @Body request: InitiateRouteTransferRequest
+    ): InitiateRouteTransferResponse
+
+    @GET("payouts/route-transfers/{transferId}")
+    suspend fun getRouteTransferStatus(
+        @Header("Authorization") bearerToken: String,
+        @Path("transferId") transferId: String
+    ): TransferStatusResponse
+
+    @POST("payments/upi/refund")
+    suspend fun initiateUpiRefund(
+        @Header("Authorization") bearerToken: String,
+        @Body request: InitiateUpiRefundRequest
+    ): InitiateUpiRefundResponse
 }
 
 data class PaymentConfigStatus(
@@ -116,19 +171,37 @@ data class PaymentInitiationOutcome(
     val note: String
 )
 
-data class EscrowSplitPayoutOutcome(
+data class PaymentVerificationOutcome(
+    val verifiedCaptured: Boolean,
+    val status: PaymentStatus,
+    val gatewayPaymentId: String? = null,
+    val webhookEventId: String? = null,
+    val note: String
+)
+
+data class RouteTransferOutcome(
+    val transferStatus: SettlementStatus,
     val gatewayTransferId: String?,
-    val liveGatewayDisbursed: Boolean,
+    val liveGatewayAccepted: Boolean,
+    val note: String
+)
+
+data class RefundGatewayOutcome(
+    val accepted: Boolean,
+    val gatewayRefundId: String?,
+    val status: String,
     val note: String
 )
 
 /**
- * Honest 4-party Razorpay Payment & Escrow Split Gateway boundary:
- * Consumer -> VAYALX Administration Escrow -> Split Payout to Farmer & Delivery Partner.
+ * VAYALX Strict UPI-Only Payment & Controlled Razorpay Route Settlement Gateway Boundary.
+ *
+ * Security & Policy Invariants:
+ * - Strictly accepts prepaid UPI ONLY (COD, Cards, Net Banking disabled).
  * - NEVER embeds Razorpay Secret Key in the Android APK.
- * - NEVER persists raw card numbers or CVV codes.
- * - NEVER simulates or marks a payment as VERIFIED_PAID from consumer client code.
- * - Clearly surfaces missing Secrets Panel configuration when credentials/backend are absent.
+ * - NEVER accepts manual payment references or screenshots as proof of payment.
+ * - NEVER simulates PaymentStatus.CAPTURED or SettlementStatus.SETTLED on the client.
+ * - Payment capture, Route transfer creation, and bank settlement are strictly separated events.
  */
 class RazorpayPaymentGateway(
     private val keyId: String = BuildConfig.RAZORPAY_KEY_ID,
@@ -166,90 +239,262 @@ class RazorpayPaymentGateway(
         return if (token.isNotBlank()) "Bearer $token" else ""
     }
 
-    suspend fun initiateServerOrder(
+    suspend fun initiateUpiGatewayOrder(
         vayalxOrderId: String,
+        productSubtotalInr: Double,
+        deliveryChargeInr: Double,
+        platformFeeInr: Double,
+        platformFeePercent: Double,
         grandTotalInr: Double,
-        paymentDetails: CustomerCheckoutPaymentDetails? = null
+        paymentDetails: CustomerCheckoutPaymentDetails
     ): PaymentInitiationOutcome {
+        require(PaymentValidationEngine.isPaymentMethodPermitted(paymentDetails.method.apiValue)) {
+            "Only prepaid UPI payments are permitted. Cash on Delivery, cards, and net banking are disabled."
+        }
         val config = checkConfiguration()
-        val safeSummary = paymentDetails?.toSafeMaskedSummary() ?: "Escrow Payment"
-        val methodApi = paymentDetails?.method?.apiValue ?: "UPI"
+        val safeSummary = paymentDetails.toSafeMaskedSummary()
 
         if (!config.isFullyConfigured) {
             return PaymentInitiationOutcome(
-                recordedStatus = PaymentStatus.AWAITING_GATEWAY_CONFIG,
+                recordedStatus = PaymentStatus.CREATED,
                 gatewayOrderId = null,
                 checkoutUrl = null,
-                note = "Method: $safeSummary. Configure ${config.missingItemsDescription} in AI Studio Secrets Panel for live Razorpay settlement. Held in Admin Escrow."
+                note = "$safeSummary · Payment created (not yet captured). Configure ${config.missingItemsDescription} in AI Studio Secrets Panel for live UPI gateway capture confirmation."
             )
         }
 
         return try {
             val api = buildApi()
-            val response = api.createOrder(
+            val response = api.createUpiOrder(
                 bearerToken = currentBearerToken(),
-                request = CreateGatewayOrderRequest(
+                request = CreateUpiGatewayOrderRequest(
                     vayalxOrderId = vayalxOrderId,
                     amountInPaise = (grandTotalInr * 100).toLong(),
-                    paymentMethod = methodApi,
-                    payerInstrumentSummary = safeSummary,
-                    billingPhone = paymentDetails?.billingPhone?.trim().orEmpty(),
-                    billingEmail = paymentDetails?.billingEmail?.trim().orEmpty()
+                    productSubtotalPaise = (productSubtotalInr * 100).toLong(),
+                    deliveryChargePaise = (deliveryChargeInr * 100).toLong(),
+                    platformFeePaise = (platformFeeInr * 100).toLong(),
+                    platformFeePercent = platformFeePercent,
+                    payerUpiId = paymentDetails.upiId.trim().lowercase(),
+                    billingPhone = paymentDetails.billingPhone.trim(),
+                    billingEmail = paymentDetails.billingEmail.trim()
                 )
             )
             PaymentInitiationOutcome(
-                recordedStatus = PaymentStatus.AWAITING_VERIFICATION,
+                recordedStatus = PaymentStatus.PENDING,
                 gatewayOrderId = response.razorpayOrderId,
                 checkoutUrl = response.checkoutUrl,
-                note = "Razorpay order ${response.razorpayOrderId} ($safeSummary) created. Held in Admin Escrow awaiting verification & split approval."
+                note = "UPI gateway order ${response.razorpayOrderId} ($safeSummary) created. Awaiting verified gateway capture webhook."
             )
         } catch (e: Exception) {
             PaymentInitiationOutcome(
-                recordedStatus = PaymentStatus.AWAITING_VERIFICATION,
+                recordedStatus = PaymentStatus.CREATED,
                 gatewayOrderId = null,
                 checkoutUrl = null,
-                note = "Method: $safeSummary. Payment backend unreachable (${e.localizedMessage ?: "network error"}). Marked AWAITING_VERIFICATION in Admin Escrow."
+                note = "$safeSummary · UPI gateway backend unreachable (${e.localizedMessage ?: "network error"}). Payment remains Created (not captured)."
             )
         }
     }
 
-    suspend fun disburseEscrowSplitPayout(
+    /**
+     * Queries the backend payment verification endpoint.
+     * NEVER returns CAPTURED unless the backend explicitly confirms gateway signature/webhook verification.
+     */
+    suspend fun verifyUpiGatewayPayment(
         vayalxOrderId: String,
-        paymentId: String,
-        gatewayOrderId: String?,
-        adminEmail: String,
-        recipients: List<SplitRecipientInstruction>
-    ): EscrowSplitPayoutOutcome {
+        gatewayOrderId: String?
+    ): PaymentVerificationOutcome {
         val config = checkConfiguration()
         if (!config.isFullyConfigured) {
-            return EscrowSplitPayoutOutcome(
-                gatewayTransferId = null,
-                liveGatewayDisbursed = false,
-                note = "Admin-approved Escrow Split recorded in ledger (configure ${config.missingItemsDescription} for automated RazorpayX bank transfer)."
+            return PaymentVerificationOutcome(
+                verifiedCaptured = false,
+                status = PaymentStatus.CREATED,
+                note = "Cannot verify UPI payment capture: configure ${config.missingItemsDescription} in AI Studio Secrets Panel."
             )
         }
         return try {
-            val api = buildApi()
-            val res = api.disburseEscrowSplit(
+            val res = buildApi().verifyUpiPaymentStatus(
                 bearerToken = currentBearerToken(),
-                request = DisburseEscrowSplitRequest(
+                request = VerifyUpiPaymentRequest(
+                    vayalxOrderId = vayalxOrderId,
+                    razorpayOrderId = gatewayOrderId
+                )
+            )
+            val parsed = PaymentStatus.fromString(res.status)
+            val isVerifiedCaptured = res.verified && parsed == PaymentStatus.CAPTURED
+            PaymentVerificationOutcome(
+                verifiedCaptured = isVerifiedCaptured,
+                status = if (isVerifiedCaptured) PaymentStatus.CAPTURED else parsed,
+                gatewayPaymentId = res.razorpayPaymentId,
+                webhookEventId = res.webhookEventId,
+                note = res.message ?: if (isVerifiedCaptured) {
+                    "Verified UPI gateway capture (${res.razorpayPaymentId ?: "confirmed"})."
+                } else {
+                    "Gateway status is ${parsed.labelEn}; payment not yet captured."
+                }
+            )
+        } catch (e: Exception) {
+            PaymentVerificationOutcome(
+                verifiedCaptured = false,
+                status = PaymentStatus.PENDING,
+                note = "Payment status check failed (${e.localizedMessage ?: "network error"}). Status unchanged."
+            )
+        }
+    }
+
+    /**
+     * Initiates Razorpay Route / Marketplace transfers AFTER Administrator approval.
+     * NEVER returns SettlementStatus.SETTLED directly — bank settlement is confirmed asynchronously via webhook.
+     */
+    suspend fun initiateRouteTransfers(
+        vayalxOrderId: String,
+        paymentId: String,
+        gatewayOrderId: String?,
+        idempotencyKey: String,
+        adminEmail: String,
+        decisionReason: String,
+        farmerAllocationInr: Double,
+        deliveryAllocationInr: Double,
+        platformFeeInr: Double,
+        recipients: List<RouteTransferRecipient>
+    ): RouteTransferOutcome {
+        val config = checkConfiguration()
+        if (!config.isFullyConfigured) {
+            return RouteTransferOutcome(
+                transferStatus = SettlementStatus.TRANSFER_PENDING,
+                gatewayTransferId = null,
+                liveGatewayAccepted = false,
+                note = "Admin approved release; transfer queued as Transfer Pending (configure ${config.missingItemsDescription} for live Razorpay Route bank transfers & webhook settlement)."
+            )
+        }
+
+        return try {
+            val res = buildApi().initiateRouteTransfers(
+                bearerToken = currentBearerToken(),
+                request = InitiateRouteTransferRequest(
                     vayalxOrderId = vayalxOrderId,
                     paymentId = paymentId,
                     gatewayOrderId = gatewayOrderId,
+                    idempotencyKey = idempotencyKey,
                     approvedByAdminEmail = adminEmail,
+                    decisionReason = decisionReason,
+                    farmerAllocationPaise = (farmerAllocationInr * 100).toLong(),
+                    deliveryAllocationPaise = (deliveryAllocationInr * 100).toLong(),
+                    platformFeePaise = (platformFeeInr * 100).toLong(),
                     recipients = recipients
                 )
             )
-            EscrowSplitPayoutOutcome(
+            // Never conflate transfer creation with final bank settlement!
+            val status = when {
+                !res.accepted -> SettlementStatus.FAILED
+                res.transferStatus.equals("TRANSFER_PENDING", ignoreCase = true) -> SettlementStatus.TRANSFER_PENDING
+                else -> SettlementStatus.TRANSFER_INITIATED
+            }
+            RouteTransferOutcome(
+                transferStatus = status,
                 gatewayTransferId = res.batchTransferId,
-                liveGatewayDisbursed = res.disbursed,
-                note = res.message ?: "RazorpayX split transfer ${res.batchTransferId ?: ""} dispatched to verified Farmer & Delivery Partner accounts."
+                liveGatewayAccepted = res.accepted,
+                note = res.message ?: "Razorpay Route transfer ${res.batchTransferId ?: ""} initiated. Awaiting bank settlement webhook."
             )
         } catch (e: Exception) {
-            EscrowSplitPayoutOutcome(
+            RouteTransferOutcome(
+                transferStatus = SettlementStatus.TRANSFER_PENDING,
                 gatewayTransferId = null,
-                liveGatewayDisbursed = false,
-                note = "Admin-approved split recorded; automated gateway payout retry needed (${e.localizedMessage ?: "backend unreachable"})."
+                liveGatewayAccepted = false,
+                note = "Admin approved release; provider transfer endpoint unreachable (${e.localizedMessage ?: "network error"}). Marked Transfer Pending for retry."
+            )
+        }
+    }
+
+    /**
+     * Queries backend for verified Razorpay Route webhook settlement status.
+     * Only returns SETTLED when backend explicitly sets webhookVerified = true && transferStatus == SETTLED.
+     */
+    suspend fun fetchRouteTransferStatus(
+        gatewayTransferId: String?
+    ): RouteTransferOutcome {
+        if (gatewayTransferId.isNullOrBlank()) {
+            return RouteTransferOutcome(
+                transferStatus = SettlementStatus.TRANSFER_PENDING,
+                gatewayTransferId = null,
+                liveGatewayAccepted = false,
+                note = "No provider transfer ID exists yet; awaiting live Razorpay Route dispatch."
+            )
+        }
+        val config = checkConfiguration()
+        if (!config.isFullyConfigured) {
+            return RouteTransferOutcome(
+                transferStatus = SettlementStatus.TRANSFER_PENDING,
+                gatewayTransferId = gatewayTransferId,
+                liveGatewayAccepted = false,
+                note = "Configure ${config.missingItemsDescription} to sync live webhook settlement status."
+            )
+        }
+        return try {
+            val res = buildApi().getRouteTransferStatus(
+                bearerToken = currentBearerToken(),
+                transferId = gatewayTransferId
+            )
+            val parsed = SettlementStatus.fromString(res.transferStatus)
+            val safeStatus = if (parsed == SettlementStatus.SETTLED && !res.webhookVerified) {
+                SettlementStatus.TRANSFER_PENDING
+            } else {
+                parsed
+            }
+            RouteTransferOutcome(
+                transferStatus = safeStatus,
+                gatewayTransferId = res.transferId,
+                liveGatewayAccepted = res.webhookVerified,
+                note = res.message ?: "Provider transfer status: ${safeStatus.labelEn}."
+            )
+        } catch (e: Exception) {
+            RouteTransferOutcome(
+                transferStatus = SettlementStatus.TRANSFER_PENDING,
+                gatewayTransferId = gatewayTransferId,
+                liveGatewayAccepted = false,
+                note = "Unable to sync transfer status (${e.localizedMessage ?: "network error"})."
+            )
+        }
+    }
+
+    suspend fun initiateUpiRefund(
+        vayalxOrderId: String,
+        paymentId: String,
+        gatewayPaymentId: String?,
+        amountInr: Double,
+        reason: String
+    ): RefundGatewayOutcome {
+        val config = checkConfiguration()
+        if (!config.isFullyConfigured) {
+            return RefundGatewayOutcome(
+                accepted = false,
+                gatewayRefundId = null,
+                status = "REQUESTED",
+                note = "Refund logged as REQUESTED (configure ${config.missingItemsDescription} to execute live UPI gateway refund)."
+            )
+        }
+        return try {
+            val res = buildApi().initiateUpiRefund(
+                bearerToken = currentBearerToken(),
+                request = InitiateUpiRefundRequest(
+                    vayalxOrderId = vayalxOrderId,
+                    paymentId = paymentId,
+                    gatewayPaymentId = gatewayPaymentId,
+                    amountInPaise = (amountInr * 100).toLong(),
+                    reason = reason.take(300)
+                )
+            )
+            RefundGatewayOutcome(
+                accepted = res.accepted,
+                gatewayRefundId = res.gatewayRefundId,
+                status = if (res.accepted) "APPROVED" else "REQUESTED",
+                note = res.message ?: "UPI refund ${res.gatewayRefundId ?: ""} submitted to payment gateway."
+            )
+        } catch (e: Exception) {
+            RefundGatewayOutcome(
+                accepted = false,
+                gatewayRefundId = null,
+                status = "REQUESTED",
+                note = "Refund recorded; gateway refund retry needed (${e.localizedMessage ?: "network error"})."
             )
         }
     }

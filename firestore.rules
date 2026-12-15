@@ -77,6 +77,16 @@ service cloud.firestore {
     }
 
     // ==================== VALIDATION BLUEPRINTS ====================
+    function isValidPlatformPricingConfig(data) {
+      return data.keys().hasAll(['platformFeePercent', 'updatedAt']) &&
+        data.keys().hasOnly(['platformFeePercent', 'updatedByAdminEmail', 'updatedAt']) &&
+        data.platformFeePercent is number &&
+        data.platformFeePercent >= 1.0 &&
+        data.platformFeePercent <= 3.0 &&
+        (!('updatedByAdminEmail' in data) || (data.updatedByAdminEmail is string && data.updatedByAdminEmail.size() <= 120)) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
     function isValidUserAccount(data) {
       return data.keys().hasAll(['userId', 'email', 'fullName', 'phone', 'role', 'district', 'verificationStatus', 'createdAt', 'updatedAt']) &&
         data.keys().hasOnly([
@@ -200,8 +210,20 @@ service cloud.firestore {
     }
 
     function isValidOrder(data) {
-      return data.keys().hasAll(['customerId', 'customerName', 'deliveryAddress', 'district', 'farmerIds', 'totalProductSubtotal', 'totalDeliveryAllocation', 'grandTotal', 'paymentStatus', 'orderStatus', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['customerId', 'customerName', 'deliveryAddress', 'district', 'deliveryLatitude', 'deliveryLongitude', 'farmerIds', 'totalProductSubtotal', 'totalDeliveryAllocation', 'grandTotal', 'paymentStatus', 'orderStatus', 'cancellationReason', 'createdAt', 'updatedAt']) &&
+      return data.keys().hasAll([
+          'customerId', 'customerName', 'deliveryAddress', 'district', 'farmerIds',
+          'totalProductSubtotal', 'totalDeliveryAllocation', 'platformFeePercent', 'platformFeeAmount', 'grandTotal',
+          'paymentStatus', 'orderStatus', 'settlementStatus',
+          'customerReceiptConfirmed', 'deliveryVerifiedByAdmin', 'disputeStatus',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'customerId', 'customerName', 'deliveryAddress', 'district', 'deliveryLatitude', 'deliveryLongitude',
+          'farmerIds', 'totalProductSubtotal', 'totalDeliveryAllocation', 'platformFeePercent', 'platformFeeAmount', 'grandTotal',
+          'paymentStatus', 'orderStatus', 'settlementStatus',
+          'customerReceiptConfirmed', 'deliveryVerifiedByAdmin', 'disputeStatus',
+          'cancellationReason', 'createdAt', 'updatedAt'
+        ]) &&
         data.customerId is string && isValidId(data.customerId) &&
         data.customerName is string && data.customerName.size() >= 2 && data.customerName.size() <= 80 &&
         data.deliveryAddress is string && data.deliveryAddress.size() >= 5 && data.deliveryAddress.size() <= 300 &&
@@ -211,9 +233,15 @@ service cloud.firestore {
         data.farmerIds is list && data.farmerIds.size() >= 1 && data.farmerIds.size() <= 20 && data.farmerIds[0] is string &&
         data.totalProductSubtotal is number && data.totalProductSubtotal > 0 &&
         data.totalDeliveryAllocation is number && data.totalDeliveryAllocation >= 0.5 &&
+        data.platformFeePercent is number && data.platformFeePercent >= 1.0 && data.platformFeePercent <= 3.0 &&
+        data.platformFeeAmount is number && data.platformFeeAmount >= 0 &&
         data.grandTotal is number && data.grandTotal > 0 &&
-        data.paymentStatus in ['AWAITING_GATEWAY_CONFIG', 'AWAITING_VERIFICATION', 'VERIFIED_PAID', 'FAILED', 'REFUND_REQUESTED', 'REFUNDED'] &&
-        data.orderStatus in ['PLACED', 'CONFIRMED', 'IN_PROGRESS', 'COMPLETED', 'CANCELLED'] &&
+        data.paymentStatus in ['CREATED', 'PENDING', 'CAPTURED', 'FAILED', 'REFUNDED', 'PARTIALLY_REFUNDED'] &&
+        data.orderStatus in ['AWAITING_FARMER', 'ACCEPTED', 'PREPARING', 'AWAITING_PICKUP', 'OUT_FOR_DELIVERY', 'DELIVERED', 'CANCELLED', 'DISPUTED'] &&
+        data.settlementStatus in ['NOT_ELIGIBLE', 'AWAITING_ADMIN_REVIEW', 'APPROVED', 'TRANSFER_INITIATED', 'TRANSFER_PENDING', 'SETTLED', 'FAILED', 'REVERSED'] &&
+        data.customerReceiptConfirmed is bool &&
+        data.deliveryVerifiedByAdmin is bool &&
+        data.disputeStatus in ['NONE', 'OPEN', 'UNDER_REVIEW', 'RESOLVED'] &&
         (!('cancellationReason' in data) || (data.cancellationReason is string && data.cancellationReason.size() <= 300)) &&
         isValidTimestamp(data.createdAt) &&
         isValidTimestamp(data.updatedAt);
@@ -221,7 +249,7 @@ service cloud.firestore {
 
     function isValidFarmerOrderGroup(data) {
       return data.keys().hasAll(['orderId', 'farmerId', 'farmerName', 'customerId', 'customerName', 'district', 'deliveryAddress', 'itemsSummary', 'totalKg', 'appliedRatePerKg', 'deliveryAllocation', 'productSubtotal', 'groupStatus', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['orderId', 'farmerId', 'farmerName', 'customerId', 'customerName', 'district', 'deliveryAddress', 'pickupLatitude', 'pickupLongitude', 'deliveryLatitude', 'deliveryLongitude', 'itemsSummary', 'totalKg', 'appliedRatePerKg', 'deliveryAllocation', 'productSubtotal', 'groupStatus', 'deliveryAssignmentId', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['orderId', 'farmerId', 'farmerName', 'customerId', 'customerName', 'district', 'deliveryAddress', 'pickupLatitude', 'pickupLongitude', 'deliveryLatitude', 'deliveryLongitude', 'itemsSummary', 'totalKg', 'appliedRatePerKg', 'deliveryAllocation', 'productSubtotal', 'platformFeePercent', 'platformFeeAmount', 'groupStatus', 'deliveryAssignmentId', 'createdAt', 'updatedAt']) &&
         data.orderId is string && isValidId(data.orderId) &&
         data.farmerId is string && isValidId(data.farmerId) &&
         data.farmerName is string && data.farmerName.size() >= 2 && data.farmerName.size() <= 80 &&
@@ -238,6 +266,8 @@ service cloud.firestore {
         data.appliedRatePerKg in [0.5, 1, 1.0, 1.5] &&
         data.deliveryAllocation is number && data.deliveryAllocation >= 0.5 &&
         data.productSubtotal is number && data.productSubtotal > 0 &&
+        (!('platformFeePercent' in data) || (data.platformFeePercent is number && data.platformFeePercent >= 1.0 && data.platformFeePercent <= 3.0)) &&
+        (!('platformFeeAmount' in data) || (data.platformFeeAmount is number && data.platformFeeAmount >= 0)) &&
         data.groupStatus in ['PENDING', 'ACCEPTED', 'PREPARING', 'READY_FOR_PICKUP', 'PICKED_UP', 'COMPLETED', 'REJECTED', 'CANCELLED'] &&
         (!('deliveryAssignmentId' in data) || (data.deliveryAssignmentId is string && data.deliveryAssignmentId.size() <= 128)) &&
         isValidTimestamp(data.createdAt) &&
@@ -300,51 +330,129 @@ service cloud.firestore {
     }
 
     function isValidPaymentRecord(data) {
-      return data.keys().hasAll(['orderId', 'customerId', 'amount', 'currency', 'gatewayProvider', 'status', 'createdAt', 'updatedAt']) &&
+      return data.keys().hasAll(['orderId', 'customerId', 'amount', 'currency', 'gatewayProvider', 'paymentMethod', 'status', 'createdAt', 'updatedAt']) &&
         data.keys().hasOnly([
           'orderId', 'customerId', 'amount', 'currency', 'gatewayProvider',
           'gatewayOrderId', 'gatewayPaymentId', 'paymentMethod', 'payerInstrumentSummary',
-          'billingPhone', 'billingEmail', 'status', 'verificationNote', 'createdAt', 'updatedAt'
+          'billingPhone', 'billingEmail', 'gatewaySignatureVerified', 'webhookEventId',
+          'status', 'verificationNote', 'createdAt', 'updatedAt'
         ]) &&
         data.orderId is string && isValidId(data.orderId) &&
         data.customerId is string && isValidId(data.customerId) &&
         data.amount is number && data.amount > 0 &&
         data.currency == 'INR' &&
         data.gatewayProvider is string && data.gatewayProvider.size() >= 2 && data.gatewayProvider.size() <= 40 &&
+        data.paymentMethod == 'UPI' &&
         (!('gatewayOrderId' in data) || (data.gatewayOrderId is string && data.gatewayOrderId.size() <= 128)) &&
         (!('gatewayPaymentId' in data) || (data.gatewayPaymentId is string && data.gatewayPaymentId.size() <= 128)) &&
-        (!('paymentMethod' in data) || data.paymentMethod in ['UPI', 'CARD', 'NET_BANKING']) &&
         (!('payerInstrumentSummary' in data) || (data.payerInstrumentSummary is string && data.payerInstrumentSummary.size() <= 120)) &&
         (!('billingPhone' in data) || (data.billingPhone is string && data.billingPhone.size() <= 20)) &&
         (!('billingEmail' in data) || (data.billingEmail is string && data.billingEmail.size() <= 120)) &&
-        data.status in ['AWAITING_GATEWAY_CONFIG', 'AWAITING_VERIFICATION', 'VERIFIED_PAID', 'FAILED', 'REFUND_REQUESTED', 'REFUNDED'] &&
+        (!('gatewaySignatureVerified' in data) || data.gatewaySignatureVerified is bool) &&
+        (!('webhookEventId' in data) || (data.webhookEventId is string && data.webhookEventId.size() <= 128)) &&
+        data.status in ['CREATED', 'PENDING', 'CAPTURED', 'FAILED', 'REFUNDED', 'PARTIALLY_REFUNDED'] &&
         (!('verificationNote' in data) || (data.verificationNote is string && data.verificationNote.size() <= 300)) &&
         isValidTimestamp(data.createdAt) &&
         isValidTimestamp(data.updatedAt);
     }
 
+    function isValidSettlementReviewRequest(data) {
+      return data.keys().hasAll([
+          'orderId', 'paymentId', 'customerId', 'customerName', 'farmerIds', 'deliveryPartnerIds',
+          'paymentStatus', 'orderStatus', 'deliveryStatus',
+          'customerReceiptConfirmed', 'deliveryVerifiedByAdmin', 'refundDisputeStatus',
+          'farmerAllocation', 'deliveryAllocation', 'platformFeePercent', 'platformFeeAmount', 'grandTotal',
+          'settlementStatus', 'transferStatus', 'idempotencyKey',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'orderId', 'paymentId', 'customerId', 'customerName', 'farmerIds', 'deliveryPartnerIds',
+          'paymentStatus', 'orderStatus', 'deliveryStatus',
+          'customerReceiptConfirmed', 'deliveryVerifiedByAdmin', 'refundDisputeStatus',
+          'farmerAllocation', 'deliveryAllocation', 'platformFeePercent', 'platformFeeAmount', 'grandTotal',
+          'settlementStatus', 'transferStatus', 'gatewayTransferId', 'idempotencyKey',
+          'reviewedByAdminEmail', 'decisionReason', 'providerNote',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.orderId is string && isValidId(data.orderId) &&
+        data.paymentId is string && isValidId(data.paymentId) &&
+        data.customerId is string && isValidId(data.customerId) &&
+        data.customerName is string && data.customerName.size() >= 2 && data.customerName.size() <= 80 &&
+        data.farmerIds is list && data.farmerIds.size() >= 1 && data.farmerIds.size() <= 20 &&
+        data.deliveryPartnerIds is list && data.deliveryPartnerIds.size() <= 20 &&
+        data.paymentStatus in ['CREATED', 'PENDING', 'CAPTURED', 'FAILED', 'REFUNDED', 'PARTIALLY_REFUNDED'] &&
+        data.orderStatus in ['AWAITING_FARMER', 'ACCEPTED', 'PREPARING', 'AWAITING_PICKUP', 'OUT_FOR_DELIVERY', 'DELIVERED', 'CANCELLED', 'DISPUTED'] &&
+        data.deliveryStatus in ['WAITING_FOR_ASSIGNMENT', 'ASSIGNED', 'ACCEPTED', 'REACHED_FARMER', 'PICKED_UP', 'OUT_FOR_DELIVERY', 'DELIVERED', 'FAILED', 'CANCELLED'] &&
+        data.customerReceiptConfirmed is bool &&
+        data.deliveryVerifiedByAdmin is bool &&
+        data.refundDisputeStatus is string && data.refundDisputeStatus.size() >= 2 && data.refundDisputeStatus.size() <= 40 &&
+        data.farmerAllocation is number && data.farmerAllocation > 0 &&
+        data.deliveryAllocation is number && data.deliveryAllocation >= 0.5 &&
+        data.platformFeePercent is number && data.platformFeePercent >= 1.0 && data.platformFeePercent <= 3.0 &&
+        data.platformFeeAmount is number && data.platformFeeAmount >= 0 &&
+        data.grandTotal is number && data.grandTotal > 0 &&
+        data.settlementStatus in ['NOT_ELIGIBLE', 'AWAITING_ADMIN_REVIEW', 'APPROVED', 'TRANSFER_INITIATED', 'TRANSFER_PENDING', 'SETTLED', 'FAILED', 'REVERSED'] &&
+        data.transferStatus in ['NOT_ELIGIBLE', 'AWAITING_ADMIN_REVIEW', 'APPROVED', 'TRANSFER_INITIATED', 'TRANSFER_PENDING', 'SETTLED', 'FAILED', 'REVERSED'] &&
+        (!('gatewayTransferId' in data) || (data.gatewayTransferId is string && data.gatewayTransferId.size() <= 128)) &&
+        data.idempotencyKey is string && data.idempotencyKey.size() >= 4 && data.idempotencyKey.size() <= 128 &&
+        (!('reviewedByAdminEmail' in data) || (data.reviewedByAdminEmail is string && data.reviewedByAdminEmail.size() <= 120)) &&
+        (!('decisionReason' in data) || (data.decisionReason is string && data.decisionReason.size() <= 300)) &&
+        (!('providerNote' in data) || (data.providerNote is string && data.providerNote.size() <= 350)) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    // Lightweight update validator for settlementRequests: immutable fields are already verified == existing()
+    function isValidSettlementReviewUpdate(data) {
+      return data.keys().hasOnly([
+          'orderId', 'paymentId', 'customerId', 'customerName', 'farmerIds', 'deliveryPartnerIds',
+          'paymentStatus', 'orderStatus', 'deliveryStatus',
+          'customerReceiptConfirmed', 'deliveryVerifiedByAdmin', 'refundDisputeStatus',
+          'farmerAllocation', 'deliveryAllocation', 'platformFeePercent', 'platformFeeAmount', 'grandTotal',
+          'settlementStatus', 'transferStatus', 'gatewayTransferId', 'idempotencyKey',
+          'reviewedByAdminEmail', 'decisionReason', 'providerNote',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.paymentStatus in ['CREATED', 'PENDING', 'CAPTURED', 'FAILED', 'REFUNDED', 'PARTIALLY_REFUNDED'] &&
+        data.orderStatus in ['AWAITING_FARMER', 'ACCEPTED', 'PREPARING', 'AWAITING_PICKUP', 'OUT_FOR_DELIVERY', 'DELIVERED', 'CANCELLED', 'DISPUTED'] &&
+        data.deliveryStatus in ['WAITING_FOR_ASSIGNMENT', 'ASSIGNED', 'ACCEPTED', 'REACHED_FARMER', 'PICKED_UP', 'OUT_FOR_DELIVERY', 'DELIVERED', 'FAILED', 'CANCELLED'] &&
+        data.customerReceiptConfirmed is bool &&
+        data.deliveryVerifiedByAdmin is bool &&
+        data.refundDisputeStatus is string && data.refundDisputeStatus.size() >= 2 && data.refundDisputeStatus.size() <= 40 &&
+        data.settlementStatus in ['NOT_ELIGIBLE', 'AWAITING_ADMIN_REVIEW', 'APPROVED', 'TRANSFER_INITIATED', 'TRANSFER_PENDING', 'SETTLED', 'FAILED', 'REVERSED'] &&
+        data.transferStatus in ['NOT_ELIGIBLE', 'AWAITING_ADMIN_REVIEW', 'APPROVED', 'TRANSFER_INITIATED', 'TRANSFER_PENDING', 'SETTLED', 'FAILED', 'REVERSED'] &&
+        (!('gatewayTransferId' in data) || (data.gatewayTransferId is string && data.gatewayTransferId.size() <= 128)) &&
+        (!('reviewedByAdminEmail' in data) || (data.reviewedByAdminEmail is string && data.reviewedByAdminEmail.size() <= 120)) &&
+        (!('decisionReason' in data) || (data.decisionReason is string && data.decisionReason.size() <= 300)) &&
+        (!('providerNote' in data) || (data.providerNote is string && data.providerNote.size() <= 350)) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
     function isValidRefundRecord(data) {
       return data.keys().hasAll(['orderId', 'paymentId', 'customerId', 'amount', 'reason', 'status', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['orderId', 'paymentId', 'customerId', 'amount', 'reason', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['orderId', 'paymentId', 'customerId', 'amount', 'reason', 'status', 'gatewayRefundId', 'createdAt', 'updatedAt']) &&
         data.orderId is string && isValidId(data.orderId) &&
         data.paymentId is string && isValidId(data.paymentId) &&
         data.customerId is string && isValidId(data.customerId) &&
         data.amount is number && data.amount > 0 &&
         data.reason is string && data.reason.size() >= 3 && data.reason.size() <= 300 &&
         data.status in ['REQUESTED', 'APPROVED', 'PROCESSED', 'REJECTED'] &&
+        (!('gatewayRefundId' in data) || (data.gatewayRefundId is string && data.gatewayRefundId.size() <= 128)) &&
         isValidTimestamp(data.createdAt) &&
         isValidTimestamp(data.updatedAt);
     }
 
     function isValidSettlementRecord(data) {
       return data.keys().hasAll(['orderId', 'groupId', 'recipientId', 'recipientRole', 'amount', 'status', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['orderId', 'groupId', 'recipientId', 'recipientRole', 'amount', 'status', 'referenceNote', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['orderId', 'groupId', 'recipientId', 'recipientRole', 'amount', 'status', 'gatewayTransferId', 'decisionReason', 'referenceNote', 'createdAt', 'updatedAt']) &&
         data.orderId is string && isValidId(data.orderId) &&
         data.groupId is string && isValidId(data.groupId) &&
         data.recipientId is string && isValidId(data.recipientId) &&
         data.recipientRole in ['FARMER', 'DELIVERY_PARTNER'] &&
         data.amount is number && data.amount > 0 &&
-        data.status in ['PENDING', 'COMPLETED'] &&
+        data.status in ['NOT_ELIGIBLE', 'AWAITING_ADMIN_REVIEW', 'APPROVED', 'TRANSFER_INITIATED', 'TRANSFER_PENDING', 'SETTLED', 'FAILED', 'REVERSED'] &&
+        (!('gatewayTransferId' in data) || (data.gatewayTransferId is string && data.gatewayTransferId.size() <= 128)) &&
+        (!('decisionReason' in data) || (data.decisionReason is string && data.decisionReason.size() <= 300)) &&
         (!('referenceNote' in data) || (data.referenceNote is string && data.referenceNote.size() <= 200)) &&
         isValidTimestamp(data.createdAt) &&
         isValidTimestamp(data.updatedAt);
@@ -355,7 +463,7 @@ service cloud.firestore {
         data.keys().hasOnly(['orderId', 'groupId', 'entryType', 'payerId', 'beneficiaryId', 'amount', 'createdAt']) &&
         data.orderId is string && isValidId(data.orderId) &&
         data.groupId is string && isValidId(data.groupId) &&
-        data.entryType in ['PRODUCT_SUBTOTAL', 'DELIVERY_ALLOCATION', 'REFUND'] &&
+        data.entryType in ['PRODUCT_SUBTOTAL', 'DELIVERY_ALLOCATION', 'PLATFORM_FEE', 'REFUND'] &&
         data.payerId is string && isValidId(data.payerId) &&
         data.beneficiaryId is string && data.beneficiaryId.size() >= 2 && data.beneficiaryId.size() <= 128 &&
         data.amount is number && data.amount > 0 &&
@@ -432,6 +540,13 @@ service cloud.firestore {
     }
 
     // ==================== COLLECTION RULES ====================
+
+    // 0. PLATFORM PRICING CONFIG (Configurable 1%–3% VAYALX Platform Fee, Admin-only write)
+    match /platformConfig/{docId} {
+      allow get, list: if isSignedIn();
+      allow create, update: if isAdmin() && isValidId(docId) && isValidPlatformPricingConfig(incoming());
+      allow delete: if false;
+    }
 
     // 1. USERS: Permanent Occupation Lock + PII Isolation
     match /users/{userId} {
@@ -582,17 +697,29 @@ service cloud.firestore {
       allow delete: if isSignedIn() && isValidId(productId) && ((isFarmer() && existing().farmerId == request.auth.uid) || isAdmin());
     }
 
-    // 4. ORDERS
+    // 4. ORDERS (Prepaid UPI Only + Immutable Three-Party Allocations)
     match /orders/{orderId} {
-      allow get: if isSignedIn() && isValidId(orderId) && (resource.data.customerId == request.auth.uid || isAdmin());
-      allow list: if isSignedIn() && (resource.data.customerId == request.auth.uid || isAdmin());
+      allow get: if isSignedIn() && isValidId(orderId) && (
+        resource.data.customerId == request.auth.uid ||
+        request.auth.uid in resource.data.farmerIds ||
+        isAdmin()
+      );
+      allow list: if isSignedIn() && (
+        resource.data.customerId == request.auth.uid ||
+        request.auth.uid in resource.data.farmerIds ||
+        isAdmin()
+      );
 
       allow create: if isSignedIn() &&
         isValidId(orderId) &&
         isCustomer() &&
         incoming().customerId == request.auth.uid &&
-        incoming().paymentStatus in ['AWAITING_GATEWAY_CONFIG', 'AWAITING_VERIFICATION'] &&
-        incoming().orderStatus == 'PLACED' &&
+        incoming().paymentStatus in ['CREATED', 'PENDING'] &&
+        incoming().orderStatus == 'AWAITING_FARMER' &&
+        incoming().settlementStatus == 'NOT_ELIGIBLE' &&
+        incoming().customerReceiptConfirmed == false &&
+        incoming().deliveryVerifiedByAdmin == false &&
+        incoming().disputeStatus == 'NONE' &&
         isValidOrder(incoming());
 
       allow update: if isSignedIn() &&
@@ -602,18 +729,62 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt &&
         incoming().totalProductSubtotal == existing().totalProductSubtotal &&
         incoming().totalDeliveryAllocation == existing().totalDeliveryAllocation &&
+        incoming().platformFeePercent == existing().platformFeePercent &&
+        incoming().platformFeeAmount == existing().platformFeeAmount &&
         incoming().grandTotal == existing().grandTotal &&
         (
+          // Customer cancels eligible order before preparation
           (
             isCustomer() &&
             existing().customerId == request.auth.uid &&
-            existing().orderStatus in ['PLACED', 'CONFIRMED'] &&
+            existing().orderStatus in ['AWAITING_FARMER', 'ACCEPTED'] &&
             incoming().orderStatus == 'CANCELLED' &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['orderStatus', 'cancellationReason', 'updatedAt'])
+            incoming().settlementStatus == 'REVERSED' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['orderStatus', 'settlementStatus', 'cancellationReason', 'updatedAt'])
           ) ||
+          // Customer confirms receipt after delivery
+          (
+            isCustomer() &&
+            existing().customerId == request.auth.uid &&
+            existing().orderStatus == 'DELIVERED' &&
+            existing().customerReceiptConfirmed == false &&
+            incoming().customerReceiptConfirmed == true &&
+            (
+              incoming().settlementStatus == existing().settlementStatus ||
+              (existing().paymentStatus == 'CAPTURED' && existing().disputeStatus == 'NONE' && incoming().settlementStatus == 'AWAITING_ADMIN_REVIEW')
+            ) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['customerReceiptConfirmed', 'settlementStatus', 'updatedAt'])
+          ) ||
+          // Customer reports a product problem / opens dispute
+          (
+            isCustomer() &&
+            existing().customerId == request.auth.uid &&
+            existing().orderStatus in ['OUT_FOR_DELIVERY', 'DELIVERED'] &&
+            incoming().orderStatus == 'DISPUTED' &&
+            incoming().disputeStatus == 'OPEN' &&
+            incoming().settlementStatus == 'NOT_ELIGIBLE' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['orderStatus', 'disputeStatus', 'settlementStatus', 'updatedAt'])
+          ) ||
+          // Assigned Farmer progresses or rejects order
+          (
+            isFarmer() &&
+            request.auth.uid in existing().farmerIds &&
+            incoming().orderStatus in ['ACCEPTED', 'PREPARING', 'AWAITING_PICKUP', 'CANCELLED'] &&
+            (incoming().orderStatus != 'CANCELLED' || incoming().settlementStatus == 'REVERSED') &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['orderStatus', 'settlementStatus', 'cancellationReason', 'updatedAt'])
+          ) ||
+          // Delivery Partner updates active fulfillment or delivery failure review state
+          (
+            isDeliveryPartner() &&
+            existing().orderStatus in ['AWAITING_PICKUP', 'OUT_FOR_DELIVERY'] &&
+            incoming().orderStatus in ['OUT_FOR_DELIVERY', 'DELIVERED', 'DISPUTED'] &&
+            (incoming().orderStatus != 'DISPUTED' || (incoming().disputeStatus == 'OPEN' && incoming().settlementStatus == 'NOT_ELIGIBLE')) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['orderStatus', 'disputeStatus', 'settlementStatus', 'updatedAt'])
+          ) ||
+          // Admin full lifecycle updates (allocations remain strictly immutable above)
           (
             isAdmin() &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['orderStatus', 'paymentStatus', 'cancellationReason', 'updatedAt'])
+            incoming().diff(existing()).affectedKeys().hasOnly(['orderStatus', 'paymentStatus', 'settlementStatus', 'deliveryVerifiedByAdmin', 'disputeStatus', 'cancellationReason', 'updatedAt'])
           )
         );
 
@@ -736,7 +907,7 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // 7. PAYMENTS (Client can NEVER self-mark VERIFIED_PAID)
+    // 7. PAYMENTS (Strict Prepaid UPI ONLY — Client can NEVER self-mark CAPTURED)
     match /payments/{paymentId} {
       allow get: if isSignedIn() && isValidId(paymentId) && (resource.data.customerId == request.auth.uid || isAdmin());
       allow list: if isSignedIn() && (resource.data.customerId == request.auth.uid || isAdmin());
@@ -745,7 +916,9 @@ service cloud.firestore {
         isValidId(paymentId) &&
         isCustomer() &&
         incoming().customerId == request.auth.uid &&
-        incoming().status in ['AWAITING_GATEWAY_CONFIG', 'AWAITING_VERIFICATION', 'FAILED'] &&
+        incoming().paymentMethod == 'UPI' &&
+        incoming().status in ['CREATED', 'PENDING', 'FAILED'] &&
+        (!('gatewaySignatureVerified' in incoming()) || incoming().gatewaySignatureVerified == false) &&
         isValidPaymentRecord(incoming());
 
       allow update: if isSignedIn() &&
@@ -755,8 +928,132 @@ service cloud.firestore {
         incoming().orderId == existing().orderId &&
         incoming().customerId == existing().customerId &&
         incoming().amount == existing().amount &&
+        incoming().paymentMethod == existing().paymentMethod &&
         incoming().createdAt == existing().createdAt &&
-        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'gatewayOrderId', 'gatewayPaymentId', 'verificationNote', 'updatedAt']);
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'status', 'gatewayOrderId', 'gatewayPaymentId', 'gatewaySignatureVerified', 'webhookEventId', 'verificationNote', 'updatedAt'
+        ]);
+
+      allow delete: if false;
+    }
+
+    // 7B. CONTROLLED SETTLEMENT REVIEW REQUESTS (Keyed by orderId — Immutable Allocations & Anti-Duplicate Guards)
+    match /settlementRequests/{orderId} {
+      allow get: if isSignedIn() && isValidId(orderId) && (
+        isAdmin() ||
+        resource.data.customerId == request.auth.uid ||
+        request.auth.uid in resource.data.farmerIds ||
+        request.auth.uid in resource.data.deliveryPartnerIds
+      );
+      allow list: if isSignedIn() && (
+        isAdmin() ||
+        resource.data.customerId == request.auth.uid ||
+        request.auth.uid in resource.data.farmerIds ||
+        request.auth.uid in resource.data.deliveryPartnerIds
+      );
+
+      allow create: if isSignedIn() &&
+        isValidId(orderId) &&
+        isCustomer() &&
+        incoming().orderId == orderId &&
+        incoming().customerId == request.auth.uid &&
+        incoming().paymentStatus in ['CREATED', 'PENDING'] &&
+        incoming().orderStatus == 'AWAITING_FARMER' &&
+        incoming().settlementStatus == 'NOT_ELIGIBLE' &&
+        incoming().transferStatus == 'NOT_ELIGIBLE' &&
+        incoming().customerReceiptConfirmed == false &&
+        incoming().deliveryVerifiedByAdmin == false &&
+        incoming().refundDisputeStatus == 'NONE' &&
+        isValidSettlementReviewRequest(incoming());
+
+      allow update: if isSignedIn() &&
+        isValidId(orderId) &&
+        isValidSettlementReviewUpdate(incoming()) &&
+        // STRICT FINANCIAL IMMUTABILITY: Allocation amounts can NEVER be tampered with by any role including Admin!
+        incoming().orderId == existing().orderId &&
+        incoming().paymentId == existing().paymentId &&
+        incoming().customerId == existing().customerId &&
+        incoming().farmerAllocation == existing().farmerAllocation &&
+        incoming().deliveryAllocation == existing().deliveryAllocation &&
+        incoming().platformFeePercent == existing().platformFeePercent &&
+        incoming().platformFeeAmount == existing().platformFeeAmount &&
+        incoming().grandTotal == existing().grandTotal &&
+        incoming().idempotencyKey == existing().idempotencyKey &&
+        incoming().createdAt == existing().createdAt &&
+        (
+          // Admin controlled review, approval, transfer dispatch, webhook sync, and rejection (evaluated first for low expression cost)
+          (
+            isAdmin() &&
+            !(existing().settlementStatus in ['APPROVED', 'TRANSFER_INITIATED', 'TRANSFER_PENDING', 'SETTLED'] && incoming().settlementStatus == 'APPROVED') &&
+            (
+              !(incoming().settlementStatus in ['APPROVED', 'TRANSFER_INITIATED', 'TRANSFER_PENDING'] && !(existing().settlementStatus in ['APPROVED', 'TRANSFER_INITIATED', 'TRANSFER_PENDING'])) ||
+              (
+                existing().paymentStatus == 'CAPTURED' &&
+                existing().orderStatus == 'DELIVERED' &&
+                existing().deliveryStatus == 'DELIVERED' &&
+                (existing().customerReceiptConfirmed == true || existing().deliveryVerifiedByAdmin == true) &&
+                existing().refundDisputeStatus == 'NONE' &&
+                existing().settlementStatus in ['AWAITING_ADMIN_REVIEW', 'FAILED'] &&
+                ('decisionReason' in incoming()) &&
+                incoming().decisionReason is string &&
+                incoming().decisionReason.size() >= 5 &&
+                ('reviewedByAdminEmail' in incoming())
+              )
+            ) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'paymentStatus', 'orderStatus', 'deliveryStatus',
+              'deliveryVerifiedByAdmin', 'refundDisputeStatus',
+              'settlementStatus', 'transferStatus', 'gatewayTransferId',
+              'reviewedByAdminEmail', 'decisionReason', 'providerNote', 'updatedAt'
+            ])
+          ) ||
+          // Customer confirms receipt, raises dispute, or cancels eligible order
+          (
+            existing().customerId == request.auth.uid &&
+            isCustomer() &&
+            !(existing().settlementStatus in ['APPROVED', 'TRANSFER_INITIATED', 'TRANSFER_PENDING', 'SETTLED']) &&
+            (
+              (
+                existing().orderStatus == 'DELIVERED' &&
+                existing().deliveryStatus == 'DELIVERED' &&
+                incoming().customerReceiptConfirmed == true &&
+                (
+                  incoming().settlementStatus == existing().settlementStatus ||
+                  (existing().paymentStatus == 'CAPTURED' && existing().refundDisputeStatus == 'NONE' && incoming().settlementStatus == 'AWAITING_ADMIN_REVIEW')
+                ) &&
+                incoming().diff(existing()).affectedKeys().hasOnly(['customerReceiptConfirmed', 'settlementStatus', 'updatedAt'])
+              ) ||
+              (
+                incoming().orderStatus == 'DISPUTED' &&
+                incoming().refundDisputeStatus == 'OPEN_DISPUTE' &&
+                incoming().settlementStatus == 'NOT_ELIGIBLE' &&
+                incoming().diff(existing()).affectedKeys().hasOnly(['orderStatus', 'refundDisputeStatus', 'settlementStatus', 'updatedAt'])
+              ) ||
+              (
+                incoming().orderStatus == 'CANCELLED' &&
+                incoming().settlementStatus == 'REVERSED' &&
+                incoming().transferStatus == 'REVERSED' &&
+                incoming().diff(existing()).affectedKeys().hasOnly(['orderStatus', 'settlementStatus', 'transferStatus', 'refundDisputeStatus', 'decisionReason', 'updatedAt'])
+              )
+            )
+          ) ||
+          // Farmer syncs order status or rejects unfulfilled order
+          (
+            request.auth.uid in existing().farmerIds &&
+            isFarmer() &&
+            !(existing().settlementStatus in ['APPROVED', 'TRANSFER_INITIATED', 'TRANSFER_PENDING', 'SETTLED']) &&
+            incoming().orderStatus in ['ACCEPTED', 'PREPARING', 'AWAITING_PICKUP', 'CANCELLED'] &&
+            (incoming().orderStatus != 'CANCELLED' || (incoming().settlementStatus == 'REVERSED' && incoming().transferStatus == 'REVERSED')) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['orderStatus', 'settlementStatus', 'transferStatus', 'refundDisputeStatus', 'decisionReason', 'updatedAt'])
+          ) ||
+          // Delivery Partner syncs active delivery status & failure review state
+          (
+            isDeliveryPartner() &&
+            !(existing().settlementStatus in ['APPROVED', 'TRANSFER_INITIATED', 'TRANSFER_PENDING', 'SETTLED']) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['deliveryPartnerIds', 'deliveryStatus', 'orderStatus', 'refundDisputeStatus', 'settlementStatus', 'updatedAt']) &&
+            incoming().settlementStatus == 'NOT_ELIGIBLE'
+          )
+        );
 
       allow delete: if false;
     }
@@ -768,10 +1065,13 @@ service cloud.firestore {
 
       allow create: if isSignedIn() &&
         isValidId(refundId) &&
-        isCustomer() &&
-        incoming().customerId == request.auth.uid &&
         incoming().status == 'REQUESTED' &&
-        isValidRefundRecord(incoming());
+        isValidRefundRecord(incoming()) &&
+        (
+          (isCustomer() && incoming().customerId == request.auth.uid) ||
+          isFarmer() ||
+          isAdmin()
+        );
 
       allow update: if isSignedIn() &&
         isValidId(refundId) &&
@@ -780,24 +1080,20 @@ service cloud.firestore {
         incoming().orderId == existing().orderId &&
         incoming().customerId == existing().customerId &&
         incoming().createdAt == existing().createdAt &&
-        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'gatewayRefundId', 'updatedAt']);
 
       allow delete: if false;
     }
 
-    // 9. SETTLEMENTS (100% Farmer Subtotal & Separate Delivery Allocation)
+    // 9. SETTLEMENTS (Admin-Controlled Payouts Only — Never auto-created on customer checkout or delivery)
     match /settlements/{settlementId} {
       allow get: if isSignedIn() && isValidId(settlementId) && (resource.data.recipientId == request.auth.uid || isAdmin());
       allow list: if isSignedIn() && (resource.data.recipientId == request.auth.uid || isAdmin());
 
       allow create: if isSignedIn() &&
         isValidId(settlementId) &&
-        isValidSettlementRecord(incoming()) &&
-        (
-          (isAdmin() && incoming().status in ['PENDING', 'COMPLETED']) ||
-          (incoming().status == 'PENDING' && isCustomer() && incoming().recipientRole == 'FARMER') ||
-          (incoming().status == 'PENDING' && isDeliveryPartner() && incoming().recipientRole == 'DELIVERY_PARTNER' && incoming().recipientId == request.auth.uid)
-        );
+        isAdmin() &&
+        isValidSettlementRecord(incoming());
 
       allow update: if isSignedIn() &&
         isValidId(settlementId) &&
@@ -806,19 +1102,19 @@ service cloud.firestore {
         incoming().recipientId == existing().recipientId &&
         incoming().amount == existing().amount &&
         incoming().createdAt == existing().createdAt &&
-        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'referenceNote', 'updatedAt']);
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'gatewayTransferId', 'decisionReason', 'referenceNote', 'updatedAt']);
 
       allow delete: if false;
     }
 
-    // 10. IMMUTABLE FINANCIAL LEDGER
+    // 10. IMMUTABLE FINANCIAL LEDGER (3-Party: Farmer Subtotal, Delivery Allocation, VAYALX Platform Fee, Refund)
     match /ledgerEntries/{entryId} {
       allow get: if isSignedIn() && isValidId(entryId) && (resource.data.beneficiaryId == request.auth.uid || resource.data.payerId == request.auth.uid || isAdmin());
       allow list: if isSignedIn() && (resource.data.beneficiaryId == request.auth.uid || resource.data.payerId == request.auth.uid || isAdmin());
 
       allow create: if isSignedIn() &&
         isValidId(entryId) &&
-        (isCustomer() || isDeliveryPartner() || isAdmin()) &&
+        isAdmin() &&
         isValidLedgerEntry(incoming());
 
       allow update, delete: if false;

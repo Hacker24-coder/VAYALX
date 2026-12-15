@@ -505,7 +505,7 @@ describe('VAYALX Firestore Security Rules — Permanent Role Lock, RBAC & Workfl
       customer2Ctx().firestore().collection('users').doc('customer_uid_1').collection('private').doc('addresses').get()
     );
 
-    // Customer CANNOT forge VERIFIED_PAID on order or payment
+    // Customer CANNOT forge CAPTURED on order or payment
     await assertFails(
       custDb.collection('orders').doc('order_spoof').set({
         customerId: 'customer_uid_1',
@@ -515,15 +515,40 @@ describe('VAYALX Firestore Security Rules — Permanent Role Lock, RBAC & Workfl
         farmerIds: ['farmer_uid_1'],
         totalProductSubtotal: 272,
         totalDeliveryAllocation: 4.0,
-        grandTotal: 276.0,
-        paymentStatus: 'VERIFIED_PAID',
-        orderStatus: 'PLACED',
+        platformFeePercent: 2.0,
+        platformFeeAmount: 5.44,
+        grandTotal: 281.44,
+        paymentStatus: 'CAPTURED',
+        orderStatus: 'AWAITING_FARMER',
+        settlementStatus: 'NOT_ELIGIBLE',
+        customerReceiptConfirmed: false,
         createdAt: ts,
         updatedAt: ts,
       })
     );
 
-    // Valid Order + Payment + FarmerOrderGroup + Settlement + Ledger (matches placeMultiFarmerOrder)
+    // Non-UPI payment methods (COD, CARD, NET_BANKING, CASH) are strictly REJECTED by Firestore rules
+    for (const badMethod of ['COD', 'CASH', 'CARD', 'NET_BANKING']) {
+      await assertFails(
+        custDb.collection('payments').doc(`pay_bad_${badMethod}`).set({
+          orderId: 'order_1',
+          customerId: 'customer_uid_1',
+          amount: 281.44,
+          currency: 'INR',
+          gatewayProvider: 'RAZORPAY',
+          paymentMethod: badMethod,
+          payerInstrumentSummary: badMethod,
+          billingPhone: '+919840100001',
+          billingEmail: 'customer1@vayalx.in',
+          status: 'CREATED',
+          verificationNote: 'Attempted non-UPI',
+          createdAt: ts,
+          updatedAt: ts,
+        })
+      );
+    }
+
+    // Valid Order + UPI-Only Payment + SettlementReviewRequest + FarmerOrderGroup + Ledger
     await assertSucceeds(
       custDb.collection('products').doc('prod_ponni_1').update({
         availableKg: 96,
@@ -539,9 +564,15 @@ describe('VAYALX Firestore Security Rules — Permanent Role Lock, RBAC & Workfl
         farmerIds: ['farmer_uid_1'],
         totalProductSubtotal: 272,
         totalDeliveryAllocation: 4.0,
-        grandTotal: 276.0,
-        paymentStatus: 'AWAITING_GATEWAY_CONFIG',
-        orderStatus: 'PLACED',
+        platformFeePercent: 2.0,
+        platformFeeAmount: 5.44,
+        grandTotal: 281.44,
+        paymentStatus: 'CREATED',
+        orderStatus: 'AWAITING_FARMER',
+        settlementStatus: 'NOT_ELIGIBLE',
+        customerReceiptConfirmed: false,
+        deliveryVerifiedByAdmin: false,
+        disputeStatus: 'NONE',
         createdAt: ts,
         updatedAt: ts,
       })
@@ -550,15 +581,41 @@ describe('VAYALX Firestore Security Rules — Permanent Role Lock, RBAC & Workfl
       custDb.collection('payments').doc('pay_1').set({
         orderId: 'order_1',
         customerId: 'customer_uid_1',
-        amount: 276.0,
+        amount: 281.44,
         currency: 'INR',
         gatewayProvider: 'RAZORPAY',
         paymentMethod: 'UPI',
         payerInstrumentSummary: 'UPI · ananya@okicici',
         billingPhone: '+919840100001',
         billingEmail: 'customer1@vayalx.in',
-        status: 'AWAITING_GATEWAY_CONFIG',
-        verificationNote: 'Awaiting server config',
+        status: 'CREATED',
+        verificationNote: 'Awaiting verified UPI gateway capture',
+        createdAt: ts,
+        updatedAt: ts,
+      })
+    );
+    await assertSucceeds(
+      custDb.collection('settlementRequests').doc('order_1').set({
+        orderId: 'order_1',
+        paymentId: 'pay_1',
+        customerId: 'customer_uid_1',
+        customerName: 'Ananya Sundaram',
+        farmerIds: ['farmer_uid_1'],
+        deliveryPartnerIds: [],
+        paymentStatus: 'CREATED',
+        orderStatus: 'AWAITING_FARMER',
+        deliveryStatus: 'WAITING_FOR_ASSIGNMENT',
+        customerReceiptConfirmed: false,
+        deliveryVerifiedByAdmin: false,
+        farmerAllocation: 272,
+        deliveryAllocation: 4.0,
+        platformFeePercent: 2.0,
+        platformFeeAmount: 5.44,
+        grandTotal: 281.44,
+        refundDisputeStatus: 'NONE',
+        settlementStatus: 'NOT_ELIGIBLE',
+        transferStatus: 'NOT_ELIGIBLE',
+        idempotencyKey: 'vayalx_settle_order_1',
         createdAt: ts,
         updatedAt: ts,
       })
@@ -582,27 +639,37 @@ describe('VAYALX Firestore Security Rules — Permanent Role Lock, RBAC & Workfl
         updatedAt: ts,
       })
     );
-    await assertSucceeds(
-      custDb.collection('settlements').doc('settle_farmer_1').set({
-        orderId: 'order_1',
-        groupId: 'group_1',
-        recipientId: 'farmer_uid_1',
-        recipientRole: 'FARMER',
-        amount: 272,
-        status: 'PENDING',
-        referenceNote: '100% product subtotal for 4 kg',
-        createdAt: ts,
-        updatedAt: ts,
-      })
-    );
-    await assertSucceeds(
-      custDb.collection('ledgerEntries').doc('ledger_1').set({
+    // Customers CANNOT self-create immutable financial ledger entries (Admin/controlled settlement only)
+    await assertFails(
+      custDb.collection('ledgerEntries').doc('ledger_spoof_cust').set({
         orderId: 'order_1',
         groupId: 'group_1',
         entryType: 'PRODUCT_SUBTOTAL',
         payerId: 'customer_uid_1',
         beneficiaryId: 'farmer_uid_1',
         amount: 272,
+        createdAt: ts,
+      })
+    );
+    await assertSucceeds(
+      adminCtx().firestore().collection('ledgerEntries').doc('ledger_1').set({
+        orderId: 'order_1',
+        groupId: 'group_1',
+        entryType: 'PRODUCT_SUBTOTAL',
+        payerId: 'customer_uid_1',
+        beneficiaryId: 'farmer_uid_1',
+        amount: 272,
+        createdAt: ts,
+      })
+    );
+    await assertSucceeds(
+      adminCtx().firestore().collection('ledgerEntries').doc('ledger_fee_1').set({
+        orderId: 'order_1',
+        groupId: 'order_1',
+        entryType: 'PLATFORM_FEE',
+        payerId: 'customer_uid_1',
+        beneficiaryId: 'VAYALX_PLATFORM',
+        amount: 5.44,
         createdAt: ts,
       })
     );
@@ -774,15 +841,16 @@ describe('VAYALX Firestore Security Rules — Permanent Role Lock, RBAC & Workfl
     await assertSucceeds(
       p1Db.collection('farmerOrderGroups').doc('group_1').update({ groupStatus: 'COMPLETED', updatedAt: nowTs() })
     );
-    await assertSucceeds(
+    // Partner cannot unilaterally create settlements (controlled settlement requires Admin review & approval!)
+    await assertFails(
       p1Db.collection('settlements').doc('settle_partner_1').set({
         orderId: 'order_1',
         groupId: 'group_1',
         recipientId: 'partner_uid_1',
         recipientRole: 'DELIVERY_PARTNER',
         amount: 4.0,
-        status: 'PENDING',
-        referenceNote: 'Delivery allocation for 4 kg',
+        status: 'SETTLED',
+        referenceNote: 'Unauthorized self-settlement',
         createdAt: ts,
         updatedAt: ts,
       })
@@ -981,19 +1049,47 @@ describe('VAYALX Firestore Security Rules — Permanent Role Lock, RBAC & Workfl
     );
   });
 
-  // ==================== 7. ADMIN IMMUTABLE AUDIT LOGS & MODERATION ====================
-  it('7. Admin creates immutable audit logs, settles payouts, and moderates products', async () => {
+  // ==================== 7. CONTROLLED SETTLEMENT APPROVAL, PLATFORM FEE BOUNDS & AUDIT LOGS ====================
+  it('7. Enforces 1-3% platformConfig bounds, controlled settlement review guards, immutable allocations, and audit logs', async () => {
     const ts = nowTs();
     const adminDb = adminCtx().firestore();
+    const custDb = customerCtx().firestore();
+
+    // Platform fee configuration: Admin only, strictly 1.0%–3.0%
+    await assertFails(
+      custDb.collection('platformConfig').doc('pricing').set({
+        platformFeePercent: 2.0,
+        updatedAt: ts,
+      })
+    );
+    await assertFails(
+      adminDb.collection('platformConfig').doc('pricing').set({
+        platformFeePercent: 0.5,
+        updatedAt: ts,
+      })
+    );
+    await assertFails(
+      adminDb.collection('platformConfig').doc('pricing').set({
+        platformFeePercent: 3.5,
+        updatedAt: ts,
+      })
+    );
+    await assertSucceeds(
+      adminDb.collection('platformConfig').doc('pricing').set({
+        platformFeePercent: 2.5,
+        updatedByAdminEmail: ADMIN_EMAIL,
+        updatedAt: ts,
+      })
+    );
 
     await assertSucceeds(
       adminDb.collection('auditLogs').doc('audit_1').set({
         actorId: 'admin_uid_1',
         actorEmail: ADMIN_EMAIL,
-        action: 'COMPLETE_SETTLEMENT',
-        targetCollection: 'settlements',
-        targetId: 'settle_farmer_1',
-        summary: 'Completed ₹272 farmer payout',
+        action: 'UPDATE_PLATFORM_FEE',
+        targetCollection: 'platformConfig',
+        targetId: 'pricing',
+        summary: 'Updated VAYALX platform fee to 2.5%',
         createdAt: ts,
       })
     );
@@ -1002,7 +1098,76 @@ describe('VAYALX Firestore Security Rules — Permanent Role Lock, RBAC & Workfl
     await assertFails(adminDb.collection('auditLogs').doc('audit_1').update({ summary: 'Edited' }));
     await assertFails(adminDb.collection('auditLogs').doc('audit_1').delete());
 
-    // Admin can verify Farmer's bank account, approve escrow payment, and create split COMPLETED payouts
+    // Admin CANNOT approve settlement while payment is NOT CAPTURED or delivery is unconfirmed
+    await assertFails(
+      adminDb.collection('settlementRequests').doc('order_1').update({
+        settlementStatus: 'APPROVED',
+        reviewedByAdminEmail: ADMIN_EMAIL,
+        decisionReason: 'Attempting to bypass unpaid guard',
+        updatedAt: nowTs(),
+      })
+    );
+
+    // Admin CANNOT tamper with financial allocation amounts on settlementRequests
+    await assertFails(
+      adminDb.collection('settlementRequests').doc('order_1').update({
+        farmerAllocation: 100.0,
+        updatedAt: nowTs(),
+      })
+    );
+
+    // Simulate verified UPI payment capture + delivery completion + admin delivery verification
+    await assertSucceeds(
+      adminDb.collection('payments').doc('pay_1').update({
+        status: 'CAPTURED',
+        verificationNote: 'Gateway webhook confirmed UPI capture',
+        updatedAt: nowTs(),
+      })
+    );
+    await assertSucceeds(
+      adminDb.collection('settlementRequests').doc('order_1').update({
+        paymentStatus: 'CAPTURED',
+        orderStatus: 'DELIVERED',
+        deliveryStatus: 'DELIVERED',
+        deliveryVerifiedByAdmin: true,
+        settlementStatus: 'AWAITING_ADMIN_REVIEW',
+        updatedAt: nowTs(),
+      })
+    );
+
+    // Admin CANNOT approve without a valid recorded reason (>= 5 chars)
+    await assertFails(
+      adminDb.collection('settlementRequests').doc('order_1').update({
+        settlementStatus: 'APPROVED',
+        reviewedByAdminEmail: ADMIN_EMAIL,
+        decisionReason: 'ok',
+        updatedAt: nowTs(),
+      })
+    );
+
+    // Admin CAN approve release with recorded reason once CAPTURED + DELIVERED + receipt verified + no dispute
+    await assertSucceeds(
+      adminDb.collection('settlementRequests').doc('order_1').update({
+        settlementStatus: 'TRANSFER_INITIATED',
+        transferStatus: 'TRANSFER_INITIATED',
+        gatewayTransferId: 'trf_route_batch_001',
+        reviewedByAdminEmail: ADMIN_EMAIL,
+        decisionReason: 'Verified UPI capture and customer delivery confirmation',
+        updatedAt: nowTs(),
+      })
+    );
+
+    // Duplicate approval/transfer is BLOCKED once already TRANSFER_INITIATED
+    await assertFails(
+      adminDb.collection('settlementRequests').doc('order_1').update({
+        settlementStatus: 'APPROVED',
+        reviewedByAdminEmail: ADMIN_EMAIL,
+        decisionReason: 'Duplicate release attempt',
+        updatedAt: nowTs(),
+      })
+    );
+
+    // Admin can verify Farmer's bank account, create Route settlement record, and moderate products
     await assertSucceeds(
       adminDb.collection('users').doc('farmer_uid_1').update({
         bankVerificationStatus: 'VERIFIED',
@@ -1010,21 +1175,14 @@ describe('VAYALX Firestore Security Rules — Permanent Role Lock, RBAC & Workfl
       })
     );
     await assertSucceeds(
-      adminDb.collection('payments').doc('pay_1').update({
-        status: 'VERIFIED_PAID',
-        verificationNote: 'Approved by Admin — split disbursed to Farmer & Delivery Partner',
-        updatedAt: nowTs(),
-      })
-    );
-    await assertSucceeds(
-      adminDb.collection('settlements').doc('settle_admin_split_1').set({
+      adminDb.collection('settlements').doc('settle_admin_route_1').set({
         orderId: 'order_1',
         groupId: 'group_1',
         recipientId: 'farmer_uid_1',
         recipientRole: 'FARMER',
         amount: 272,
-        status: 'COMPLETED',
-        referenceNote: 'Admin-approved split payout (Farmer share)',
+        status: 'TRANSFER_INITIATED',
+        referenceNote: 'Admin-approved Razorpay Route transfer (Farmer 100% produce earnings)',
         createdAt: ts,
         updatedAt: ts,
       })

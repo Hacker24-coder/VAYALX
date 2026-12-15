@@ -72,11 +72,6 @@ import com.example.R
 import com.example.data.firebase.attemptAutoSignIn
 import com.example.data.firebase.onGoogleSignInClicked
 import com.example.data.local.PhotoEncoder
-import com.example.data.remote.EmailVerificationValidator
-import com.example.data.remote.OtpAttemptState
-import com.example.data.remote.SupabaseAuthBridge
-import com.example.data.remote.SupabaseOtpSendResult
-import com.example.data.remote.SupabaseOtpVerifyResult
 import com.example.domain.engine.PaymentValidationEngine
 import com.example.domain.engine.PayoutBankDetailsInput
 import com.example.domain.model.TamilNaduDistricts
@@ -119,27 +114,6 @@ fun WelcomeAuthScreen(
     var authError by remember { mutableStateOf<String?>(null) }
     var autoSignInJob by remember { mutableStateOf<Job?>(null) }
     var signInJob by remember { mutableStateOf<Job?>(null) }
-
-    val supabaseBridge = remember(context) { SupabaseAuthBridge(context.applicationContext) }
-    var otpEmail by remember { mutableStateOf("") }
-    var otpCode by remember { mutableStateOf("") }
-    var otpSent by remember { mutableStateOf(false) }
-    var otpBusy by remember { mutableStateOf(false) }
-    var otpStatus by remember { mutableStateOf<String?>(null) }
-    var otpAttemptState by remember { mutableStateOf(OtpAttemptState()) }
-    var nowMs by remember { mutableStateOf(System.currentTimeMillis()) }
-
-    LaunchedEffect(otpAttemptState.lastSentAtMs, otpAttemptState.expiresAtMs, otpSent) {
-        while (otpSent && (otpAttemptState.lastSentAtMs > 0L || otpAttemptState.expiresAtMs > 0L)) {
-            nowMs = System.currentTimeMillis()
-            if (otpAttemptState.remainingResendCooldownSeconds(nowMs) <= 0 &&
-                otpAttemptState.remainingExpirySeconds(nowMs) <= 0
-            ) {
-                break
-            }
-            delay(1000L)
-        }
-    }
 
     LaunchedEffect(Unit) {
         autoSignInJob = attemptAutoSignIn(
@@ -330,190 +304,6 @@ fun WelcomeAuthScreen(
                 }
             }
 
-            // Supabase 6-Digit Email OTP Sign-In & Registration Card (SMS disabled)
-            SwiggyEntranceReveal(delayMillis = 120L) {
-                val resendCooldownSec = otpAttemptState.remainingResendCooldownSeconds(nowMs)
-                val expiryRemainingSec = otpAttemptState.remainingExpirySeconds(nowMs)
-                val isOtpExpired = otpSent && otpAttemptState.isExpired(nowMs)
-
-                VayalxCard(
-                    containerColor = glassCardColor,
-                    contentPadding = PaddingValues(18.dp)
-                ) {
-                    Text(
-                        text = if (language == AppLanguage.ENGLISH) {
-                            "Sign in or Register with Email OTP"
-                        } else {
-                            "மின்னஞ்சல் OTP மூலம் உள்நுழையவும்"
-                        },
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                        color = Color.White
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        text = if (language == AppLanguage.ENGLISH) {
-                            "Receive a 6-digit numerical code in your inbox (5-min expiry, no SMS)."
-                        } else {
-                            "உங்கள் மின்னஞ்சலுக்கு 6 இலக்க குறியீடு அனுப்பப்படும் (5 நிமிடம்)."
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = Color(0xFFD4D4D8)
-                    )
-                    Spacer(Modifier.height(12.dp))
-                    VayalxTextField(
-                        value = otpEmail,
-                        onValueChange = {
-                            otpEmail = it
-                            authError = null
-                        },
-                        label = if (language == AppLanguage.ENGLISH) "Email Address" else "மின்னஞ்சல் முகவரி",
-                        placeholder = "you@example.com",
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
-                        modifier = Modifier.testTag("supabase_otp_email_input")
-                    )
-
-                    if (!otpStatus.isNullOrBlank()) {
-                        Spacer(Modifier.height(8.dp))
-                        Text(
-                            text = otpStatus!!,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = Color(0xFF86EFAC)
-                        )
-                    }
-
-                    if (otpSent) {
-                        Spacer(Modifier.height(10.dp))
-                        VayalxTextField(
-                            value = otpCode,
-                            onValueChange = { next ->
-                                otpCode = next.filter { it.isDigit() }.take(6)
-                                authError = null
-                            },
-                            label = if (language == AppLanguage.ENGLISH) "6-Digit Numerical OTP" else "6 இலக்க OTP குறியீடு",
-                            placeholder = "123456",
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
-                            modifier = Modifier.testTag("supabase_otp_code_input")
-                        )
-                        Spacer(Modifier.height(6.dp))
-                        val timerText = if (isOtpExpired) {
-                            "Code expired. Tap Resend Code below."
-                        } else {
-                            "Expires in ${expiryRemainingSec / 60}:${(expiryRemainingSec % 60).toString().padStart(2, '0')} • ${otpAttemptState.remainingAttempts} attempts left"
-                        }
-                        Text(
-                            text = timerText,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (isOtpExpired) Color(0xFFFCA5A5) else Color(0xFFA1A1AA)
-                        )
-                        Spacer(Modifier.height(10.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            VayalxPrimaryButton(
-                                text = "Verify OTP",
-                                busy = otpBusy,
-                                enabled = !otpBusy && !isOtpExpired && !otpAttemptState.isLockedOut && EmailVerificationValidator.isValidSixDigitOtp(otpCode),
-                                onClick = {
-                                    otpBusy = true
-                                    authError = null
-                                    scope.launch {
-                                        when (val res = supabaseBridge.verifyEmailOtpAndBridgeToFirebase(otpEmail, otpCode)) {
-                                            is SupabaseOtpVerifyResult.Authenticated -> {
-                                                otpBusy = false
-                                                otpAttemptState = otpAttemptState.markVerified()
-                                                onAuthSuccess()
-                                            }
-                                            is SupabaseOtpVerifyResult.Expired -> {
-                                                otpBusy = false
-                                                authError = res.message
-                                            }
-                                            is SupabaseOtpVerifyResult.InvalidOtp -> {
-                                                otpBusy = false
-                                                otpAttemptState = otpAttemptState.recordInvalidAttempt()
-                                                authError = if (otpAttemptState.isLockedOut) {
-                                                    "Too many incorrect attempts. Please request a new 6-digit code."
-                                                } else {
-                                                    "${res.message} (${otpAttemptState.remainingAttempts} attempts remaining)"
-                                                }
-                                            }
-                                            is SupabaseOtpVerifyResult.Failed -> {
-                                                otpBusy = false
-                                                authError = res.message
-                                            }
-                                        }
-                                    }
-                                },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("supabase_verify_otp_button")
-                            )
-                            VayalxSecondaryButton(
-                                text = if (resendCooldownSec > 0) "Resend (${resendCooldownSec}s)" else "Resend",
-                                enabled = !otpBusy && otpAttemptState.canRequestResend(nowMs),
-                                onClick = {
-                                    otpBusy = true
-                                    authError = null
-                                    otpStatus = null
-                                    scope.launch {
-                                        when (val res = supabaseBridge.sendEmailOtp(otpEmail)) {
-                                            is SupabaseOtpSendResult.Sent -> {
-                                                otpBusy = false
-                                                otpCode = ""
-                                                otpAttemptState = otpAttemptState.recordDispatched()
-                                                otpStatus = res.message
-                                            }
-                                            is SupabaseOtpSendResult.RateLimited -> {
-                                                otpBusy = false
-                                                authError = res.message
-                                            }
-                                            is SupabaseOtpSendResult.Failed -> {
-                                                otpBusy = false
-                                                authError = res.message
-                                            }
-                                        }
-                                    }
-                                },
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-                    } else {
-                        Spacer(Modifier.height(10.dp))
-                        VayalxPrimaryButton(
-                            text = if (language == AppLanguage.ENGLISH) "Send 6-Digit Email OTP" else "6 இலக்க OTP அனுப்பு",
-                            busy = otpBusy,
-                            enabled = !otpBusy && EmailVerificationValidator.isValidEmail(otpEmail),
-                            onClick = {
-                                otpBusy = true
-                                authError = null
-                                otpStatus = null
-                                scope.launch {
-                                    when (val res = supabaseBridge.sendEmailOtp(otpEmail)) {
-                                        is SupabaseOtpSendResult.Sent -> {
-                                            otpBusy = false
-                                            otpSent = true
-                                            otpAttemptState = otpAttemptState.recordDispatched()
-                                            otpStatus = res.message
-                                        }
-                                        is SupabaseOtpSendResult.RateLimited -> {
-                                            otpBusy = false
-                                            authError = res.message
-                                        }
-                                        is SupabaseOtpSendResult.Failed -> {
-                                            otpBusy = false
-                                            authError = res.message
-                                        }
-                                    }
-                                }
-                            },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("supabase_send_otp_button")
-                        )
-                    }
-                }
-            }
-
             // Sleek monochrome highlights sheet
             SwiggyEntranceReveal(delayMillis = 150L) {
                 VayalxCard(
@@ -581,7 +371,7 @@ private fun PillarRow(icon: ImageVector, title: String, subtitle: String) {
 fun PermanentOccupationOnboardingScreen(
     signedInEmail: String,
     signedInDisplayName: String,
-    isEmailVerified: Boolean,
+    isEmailVerified: Boolean = true,
     busy: Boolean,
     errorMessage: String?,
     language: AppLanguage,
@@ -607,15 +397,12 @@ fun PermanentOccupationOnboardingScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    // 0: details, 1: Email-only account verification, 2: occupation + verification uploads & bank, 3: confirm lock
+    // 0: details, 1: occupation + verification uploads & bank, 2: confirm lock
     var step by remember { mutableIntStateOf(0) }
     var fullName by remember { mutableStateOf(signedInDisplayName.ifBlank { "" }) }
     var phone by remember { mutableStateOf("") }
     var district by remember { mutableStateOf(TamilNaduDistricts.all.first().name) }
     var districtMenuOpen by remember { mutableStateOf(false) }
-
-    // Compulsory Email-Only verification (SMS OTP is completely disabled)
-    var emailVerifiedInFlow by remember { mutableStateOf(false) }
 
     // Occupation & Verification Documents
     var farmName by remember { mutableStateOf("") }
@@ -701,18 +488,17 @@ fun PermanentOccupationOnboardingScreen(
                     }
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
-                            text = "STEP ${step + 1} OF 4",
+                            text = "STEP ${step + 1} OF 3",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Text(
                             text = when (step) {
                                 0 -> "Account Details"
-                                1 -> "Verify Email Address"
-                                2 -> strings.selectOccupation
+                                1 -> strings.selectOccupation
                                 else -> strings.permanentLockTitle
                             },
-                            style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold),
+                            style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
                             color = MaterialTheme.colorScheme.onBackground
                         )
                     }
@@ -720,12 +506,12 @@ fun PermanentOccupationOnboardingScreen(
                 VayalxLanguageToggle(currentLanguage = language, onToggle = onLanguageChange)
             }
 
-            // Sleek Swiggy 4-segment monochrome progress bar
+            // Sleek 3-segment monochrome progress bar
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                repeat(4) { idx ->
+                repeat(3) { idx ->
                     val segColor by animateColorAsState(
                         targetValue = if (idx <= step) MaterialTheme.colorScheme.primary else LocalVayalxColors.current.hairlineBorder,
                         animationSpec = tween(220),
@@ -829,7 +615,7 @@ fun PermanentOccupationOnboardingScreen(
                         }
                         Spacer(Modifier.height(18.dp))
                         VayalxPrimaryButton(
-                            text = "Continue to Verification",
+                            text = "Continue to Occupation",
                             icon = Icons.AutoMirrored.Rounded.ArrowForward,
                             onClick = {
                                 when {
@@ -849,35 +635,6 @@ fun PermanentOccupationOnboardingScreen(
                 }
 
                 1 -> {
-                    EmailVerificationCard(
-                        emailAddress = signedInEmail,
-                        isEmailAlreadyVerified = isEmailVerified,
-                        isVerified = emailVerifiedInFlow,
-                        onVerified = { _ ->
-                            emailVerifiedInFlow = true
-                            localError = null
-                        }
-                    )
-
-                    VayalxPrimaryButton(
-                        text = "Continue to Occupation",
-                        icon = Icons.AutoMirrored.Rounded.ArrowForward,
-                        enabled = emailVerifiedInFlow,
-                        onClick = {
-                            if (!emailVerifiedInFlow) {
-                                localError = "Please verify your registered email address to continue."
-                            } else {
-                                localError = null
-                                step = 2
-                            }
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("onboarding_next_step_otp")
-                    )
-                }
-
-                2 -> {
                     Text(
                         text = "Select your occupation to continue.",
                         style = MaterialTheme.typography.bodyMedium,
@@ -1056,7 +813,7 @@ fun PermanentOccupationOnboardingScreen(
                                 else -> {
                                     lockAcknowledged = false
                                     localError = null
-                                    step = 3
+                                    step = 2
                                 }
                             }
                         },
@@ -1066,7 +823,7 @@ fun PermanentOccupationOnboardingScreen(
                     )
                 }
 
-                3 -> {
+                2 -> {
                     val chosen = selectedRole ?: UserRole.CUSTOMER
                     val semantic = LocalVayalxColors.current
                     Surface(
@@ -1156,7 +913,7 @@ fun PermanentOccupationOnboardingScreen(
                     VayalxPrimaryButton(
                         text = strings.confirmAndCreate,
                         loading = busy,
-                        enabled = lockAcknowledged && emailVerifiedInFlow,
+                        enabled = lockAcknowledged,
                         onClick = {
                             val includeBank = chosen == UserRole.FARMER || chosen == UserRole.DELIVERY_PARTNER
                             onSubmitRegistration(

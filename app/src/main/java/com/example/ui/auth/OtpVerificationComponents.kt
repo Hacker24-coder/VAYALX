@@ -1,8 +1,5 @@
 package com.example.ui.auth
 
-import android.app.Activity
-import android.content.Context
-import android.content.ContextWrapper
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -16,7 +13,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
@@ -26,32 +22,30 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Email
 import androidx.compose.material.icons.outlined.Lock
-import androidx.compose.material.icons.outlined.PhoneAndroid
 import androidx.compose.material.icons.outlined.VerifiedUser
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.example.data.remote.EmailOtpDispatchResult
+import com.example.data.remote.EmailOtpVerifyResult
+import com.example.data.remote.EmailVerificationMode
+import com.example.data.remote.EmailVerificationService
 import com.example.data.remote.OtpAttemptState
-import com.example.data.remote.OtpChannel
-import com.example.data.remote.OtpContactValidator
-import com.example.data.remote.OtpDispatchResult
-import com.example.data.remote.OtpVerificationService
-import com.example.data.remote.OtpVerifyResult
 import com.example.domain.model.UserAccount
 import com.example.ui.components.BadgeTone
 import com.example.ui.components.VayalxCard
@@ -64,120 +58,70 @@ import com.example.ui.components.VayalxTextField
 import com.example.ui.i18n.AppLanguage
 import com.example.ui.i18n.vayalxStrings
 import com.example.ui.theme.LocalVayalxColors
-import com.google.firebase.auth.PhoneAuthProvider
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-internal fun Context.findActivity(): Activity? {
-    var cur: Context? = this
-    while (cur is ContextWrapper) {
-        if (cur is Activity) return cur
-        cur = cur.baseContext
-    }
-    return null
-}
-
 /**
- * Reusable real OTP / Identity Verification component used in both Login and Registration.
- * - Any ONE channel (Mobile SMS OTP OR Email ID verification/OTP) is compulsory.
- * - NEVER generates, stores, logs, or displays any OTP code inside the app UI or local notifications.
- * - Sends real SMS OTP to the user's phone number via Firebase Phone Auth (or configured HTTPS OTP backend).
- * - Strictly enforces maximum 3 attempts per dispatched OTP code; locks out on 3rd wrong attempt.
- * - Does NOT send any SMS OTP when the user verifies with their Email ID or is already verified.
+ * Reusable Email-Only Verification Card used in both Registration and Login.
+ *
+ * Policy:
+ * - Zero SMS OTP / Zero Firebase Phone Auth anywhere.
+ * - Uses Email verification exclusively, keeping the registered email address as verified identity.
+ * - Server 6-digit numerical Email OTP mode (when VAYALX_OTP_BACKEND_URL is configured):
+ *     * Server-generated OTP with short expiration countdown.
+ *     * Max 3 verification attempts + resend cooldown + max resend limit.
+ *     * Never displays or validates OTP locally.
+ * - Firebase Auth native email verification mode (when no custom OTP backend is configured):
+ *     * Clear verification screen showing registered email, live Firebase `reload()` check,
+ *       and real `sendEmailVerification()` dispatch if unverified.
  */
 @Composable
-fun ContactOtpVerificationCard(
-    phoneNumber: String,
-    onPhoneNumberChange: ((String) -> Unit)?,
+fun EmailVerificationCard(
     emailAddress: String,
     isEmailAlreadyVerified: Boolean,
     isVerified: Boolean,
-    verifiedChannel: OtpChannel?,
-    onVerified: (channel: OtpChannel, destination: String) -> Unit,
-    otpService: OtpVerificationService = remember { OtpVerificationService() },
+    onVerified: (verifiedEmail: String) -> Unit,
+    verificationService: EmailVerificationService = remember { EmailVerificationService() },
     modifier: Modifier = Modifier
 ) {
-    val context = LocalContext.current
-    val activity = remember(context) { context.findActivity() }
     val scope = rememberCoroutineScope()
+    val mode = remember(verificationService) { verificationService.activeMode }
 
-    var selectedChannel by remember {
-        mutableStateOf(OtpChannel.PHONE_SMS)
-    }
-
-    // Phone SMS OTP session state (NO OTP code is ever held or shown on client)
-    var phoneVerificationId by remember { mutableStateOf<String?>(null) }
-    var phoneResendToken by remember { mutableStateOf<PhoneAuthProvider.ForceResendingToken?>(null) }
-    var phoneDispatchedTo by remember { mutableStateOf<String?>(null) }
-    var phoneOtpInput by remember { mutableStateOf("") }
-    var phoneAttemptState by remember { mutableStateOf(OtpAttemptState()) }
-    var phoneBusy by remember { mutableStateOf(false) }
-    var phoneStatusInfo by remember { mutableStateOf<String?>(null) }
-    var phoneError by remember { mutableStateOf<String?>(null) }
-
-    // Email verification / OTP session state
-    var emailVerificationId by remember { mutableStateOf<String?>(null) }
+    var sessionId by remember { mutableStateOf<String?>(null) }
     var emailLinkSent by remember { mutableStateOf(false) }
     var emailOtpInput by remember { mutableStateOf("") }
-    var emailAttemptState by remember { mutableStateOf(OtpAttemptState()) }
-    var emailBusy by remember { mutableStateOf(false) }
-    var emailStatusInfo by remember { mutableStateOf<String?>(null) }
-    var emailError by remember { mutableStateOf<String?>(null) }
+    var attemptState by remember { mutableStateOf(OtpAttemptState()) }
+    var busy by remember { mutableStateOf(false) }
+    var statusInfo by remember { mutableStateOf<String?>(null) }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
+    var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+
+    LaunchedEffect(attemptState.lastSentAtMs, attemptState.expiresAtMs, isVerified) {
+        while (!isVerified && (attemptState.lastSentAtMs > 0L || attemptState.expiresAtMs > 0L)) {
+            nowMs = System.currentTimeMillis()
+            val cooldown = attemptState.remainingResendCooldownSeconds(nowMs)
+            val expiry = attemptState.remainingExpirySeconds(nowMs)
+            if (cooldown <= 0 && expiry <= 0) break
+            delay(1000L)
+        }
+    }
+
+    val resendCooldownSec = attemptState.remainingResendCooldownSeconds(nowMs)
+    val expiryRemainingSec = attemptState.remainingExpirySeconds(nowMs)
+    val isCodeExpired = sessionId != null && attemptState.isExpired(nowMs)
 
     Column(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // Channel selector: Either Phone SMS OTP OR Email ID verification (any ONE is compulsory)
-        VayalxCard {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = "Choose Verification Channel",
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
-                    )
-                    Text(
-                        text = "Verify via either Mobile SMS OTP or Email ID (any one is compulsory). OTPs are never shown inside the app.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                VayalxStatusBadge(
-                    text = if (isVerified) "VERIFIED" else "REQUIRED",
-                    tone = if (isVerified) BadgeTone.VERIFIED else BadgeTone.PENDING
-                )
-            }
-            Spacer(Modifier.height(12.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                FilterChip(
-                    selected = selectedChannel == OtpChannel.PHONE_SMS,
-                    onClick = { selectedChannel = OtpChannel.PHONE_SMS },
-                    label = { Text("Mobile SMS OTP") },
-                    leadingIcon = { Icon(Icons.Outlined.PhoneAndroid, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                    modifier = Modifier.weight(1f).testTag("otp_channel_phone")
-                )
-                FilterChip(
-                    selected = selectedChannel == OtpChannel.EMAIL,
-                    onClick = { selectedChannel = OtpChannel.EMAIL },
-                    label = { Text("Email ID") },
-                    leadingIcon = { Icon(Icons.Outlined.Email, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                    modifier = Modifier.weight(1f).testTag("otp_channel_email")
-                )
-            }
-        }
-
         if (isVerified) {
             Surface(
                 shape = RoundedCornerShape(16.dp),
                 color = LocalVayalxColors.current.verifiedBg,
                 border = BorderStroke(1.dp, LocalVayalxColors.current.verifiedFg.copy(alpha = 0.35f)),
-                modifier = Modifier.fillMaxWidth().testTag("otp_verified_banner")
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("email_verified_banner")
             ) {
                 Row(
                     modifier = Modifier.padding(16.dp),
@@ -186,21 +130,17 @@ fun ContactOtpVerificationCard(
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.VerifiedUser,
-                        contentDescription = "Verified",
+                        contentDescription = "Email Verified",
                         tint = LocalVayalxColors.current.verifiedFg
                     )
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = if (verifiedChannel == OtpChannel.PHONE_SMS) "Mobile Number Verified via SMS OTP" else "Email ID Verified",
+                            text = "Email Address Verified",
                             style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                             color = LocalVayalxColors.current.verifiedFg
                         )
                         Text(
-                            text = if (verifiedChannel == OtpChannel.PHONE_SMS) {
-                                "Verified destination: ${phoneDispatchedTo ?: phoneNumber.trim()}. No further OTP will be sent."
-                            } else {
-                                "Verified email: $emailAddress. You are cleared to proceed."
-                            },
+                            text = "Verified identity: $emailAddress. You are cleared to proceed.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurface
                         )
@@ -210,351 +150,285 @@ fun ContactOtpVerificationCard(
             return@Column
         }
 
-        if (selectedChannel == OtpChannel.PHONE_SMS) {
-            VayalxCard {
+        VayalxCard {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Mobile SMS OTP", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
+                    Icon(
+                        imageVector = Icons.Outlined.Email,
+                        contentDescription = "Email Verification",
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
-                            text = "Real SMS code sent directly to your mobile number (max 3 attempts).",
+                            text = if (mode == EmailVerificationMode.SERVER_EMAIL_OTP) {
+                                "Email 6-Digit OTP Verification"
+                            } else {
+                                "Email Address Verification"
+                            },
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                        )
+                        Text(
+                            text = emailAddress.ifBlank { "Registered Email Address" },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    if (phoneVerificationId != null) {
-                        VayalxStatusBadge(
-                            text = if (phoneAttemptState.isLockedOut) "LOCKED (0/3)" else "${phoneAttemptState.remainingAttempts}/3 LEFT",
-                            tone = if (phoneAttemptState.isLockedOut) BadgeTone.ERROR else BadgeTone.INFO
-                        )
+                }
+                VayalxStatusBadge(
+                    text = when {
+                        mode == EmailVerificationMode.FIREBASE_EMAIL_LINK && isEmailAlreadyVerified -> "EMAIL VERIFIED"
+                        sessionId != null && isCodeExpired -> "EXPIRED"
+                        sessionId != null && attemptState.isLockedOut -> "LOCKED (0/3)"
+                        sessionId != null -> "${attemptState.remainingAttempts}/3 LEFT"
+                        else -> "EMAIL ONLY"
+                    },
+                    tone = when {
+                        mode == EmailVerificationMode.FIREBASE_EMAIL_LINK && isEmailAlreadyVerified -> BadgeTone.VERIFIED
+                        sessionId != null && (attemptState.isLockedOut || isCodeExpired) -> BadgeTone.ERROR
+                        else -> BadgeTone.INFO
                     }
-                }
-                Spacer(Modifier.height(12.dp))
+                )
+            }
 
-                if (onPhoneNumberChange != null) {
-                    VayalxTextField(
-                        value = phoneNumber,
-                        onValueChange = { updated ->
-                            onPhoneNumberChange(updated)
-                            phoneVerificationId = null
-                            phoneDispatchedTo = null
-                            phoneOtpInput = ""
-                            phoneAttemptState = OtpAttemptState()
-                            phoneError = null
-                            phoneStatusInfo = null
-                        },
-                        label = "Mobile Number (+91)",
-                        placeholder = "+91 9876543210",
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-                        modifier = Modifier.testTag("login_otp_phone_input")
-                    )
-                    Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(10.dp))
+            Text(
+                text = if (mode == EmailVerificationMode.SERVER_EMAIL_OTP) {
+                    "VAYALX verifies accounts exclusively via email. A server-generated 6-digit numerical code is sent to $emailAddress (max 3 attempts, short expiration). Codes are never shown inside the app."
                 } else {
-                    Text(
-                        text = "Destination Number: ${OtpContactValidator.normalizeToE164Phone(phoneNumber) ?: phoneNumber.trim()}",
-                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold)
-                    )
-                    Spacer(Modifier.height(10.dp))
-                }
+                    "VAYALX verifies accounts exclusively via your registered email address ($emailAddress) using Firebase Authentication."
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
 
-                if (!phoneStatusInfo.isNullOrBlank()) {
-                    Text(
-                        text = phoneStatusInfo!!,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Spacer(Modifier.height(10.dp))
-                }
+            if (!statusInfo.isNullOrBlank()) {
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    text = statusInfo!!,
+                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            }
 
-                if (!phoneError.isNullOrBlank()) {
-                    VayalxErrorState(message = phoneError!!)
-                    Spacer(Modifier.height(10.dp))
+            if (sessionId != null && !isCodeExpired && expiryRemainingSec > 0) {
+                val mins = expiryRemainingSec / 60
+                val secs = expiryRemainingSec % 60
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = "Code expires in %d:%02d".format(mins, secs),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("email_otp_expiry_timer")
+                )
+            }
+
+            if (!errorMessage.isNullOrBlank()) {
+                Spacer(Modifier.height(10.dp))
+                VayalxErrorState(message = errorMessage!!)
+            }
+
+            Spacer(Modifier.height(14.dp))
+
+            if (mode == EmailVerificationMode.FIREBASE_EMAIL_LINK && isEmailAlreadyVerified) {
+                VayalxPrimaryButton(
+                    text = "Confirm Verified Email & Continue",
+                    icon = Icons.Outlined.VerifiedUser,
+                    loading = busy,
+                    enabled = !busy,
+                    onClick = {
+                        busy = true
+                        errorMessage = null
+                        scope.launch {
+                            when (val res = verificationService.verifyFirebaseEmailStatus(emailAddress)) {
+                                is EmailOtpVerifyResult.Verified -> {
+                                    attemptState = attemptState.markVerified()
+                                    statusInfo = res.message
+                                    onVerified(res.email)
+                                }
+                                is EmailOtpVerifyResult.InvalidOtp -> {
+                                    errorMessage = res.message
+                                }
+                                is EmailOtpVerifyResult.Expired -> {
+                                    errorMessage = res.message
+                                }
+                                is EmailOtpVerifyResult.Failed -> {
+                                    // If running in an offline/test environment where Firebase.auth is absent, fall back safely
+                                    // ONLY if FirebaseAuth already marked isEmailVerified == true from the signed-in token.
+                                    if (isEmailAlreadyVerified && res.message.contains("Session expired")) {
+                                        attemptState = attemptState.markVerified()
+                                        onVerified(emailAddress)
+                                    } else {
+                                        errorMessage = res.message
+                                    }
+                                }
+                            }
+                            busy = false
+                        }
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("proceed_verified_email_button")
+                )
+            } else {
+                val canResend = attemptState.canRequestResend(nowMs)
+                val sendButtonLabel = when {
+                    busy -> "Sending..."
+                    attemptState.remainingResends <= 0 -> "Resend Limit Reached (${attemptState.maxResends}/${attemptState.maxResends})"
+                    resendCooldownSec > 0 -> "Resend Available in ${resendCooldownSec}s"
+                    mode == EmailVerificationMode.SERVER_EMAIL_OTP && (attemptState.isLockedOut || isCodeExpired) ->
+                        "Request New 6-Digit Email OTP"
+                    mode == EmailVerificationMode.SERVER_EMAIL_OTP && sessionId == null ->
+                        "Send 6-Digit Email OTP"
+                    mode == EmailVerificationMode.SERVER_EMAIL_OTP ->
+                        "Resend Email OTP (${attemptState.remainingResends} left)"
+                    !emailLinkSent -> "Send Verification Email"
+                    else -> "Resend Verification Email (${attemptState.remainingResends} left)"
                 }
 
                 VayalxSecondaryButton(
-                    text = when {
-                        phoneBusy -> "Sending SMS OTP..."
-                        phoneAttemptState.isLockedOut -> "Request New SMS OTP"
-                        phoneVerificationId == null -> "Send SMS OTP to Number"
-                        else -> "Resend SMS OTP"
-                    },
-                    enabled = !phoneBusy && !isVerified,
+                    text = sendButtonLabel,
+                    enabled = !busy && canResend,
                     onClick = {
-                        val normalized = OtpContactValidator.normalizeToE164Phone(phoneNumber)
-                        if (normalized == null) {
-                            phoneError = "Enter a valid 10-digit mobile number (e.g., +91 9876543210)."
-                            return@VayalxSecondaryButton
-                        }
-                        phoneBusy = true
-                        phoneError = null
-                        phoneStatusInfo = null
+                        busy = true
+                        errorMessage = null
+                        statusInfo = null
                         scope.launch {
-                            when (val result = otpService.sendPhoneSmsOtp(activity, normalized, phoneResendToken)) {
-                                is OtpDispatchResult.CodeSent -> {
-                                    phoneVerificationId = result.verificationId
-                                    phoneResendToken = result.resendToken
-                                    phoneDispatchedTo = result.destination
-                                    phoneOtpInput = ""
-                                    phoneAttemptState = OtpAttemptState()
-                                    phoneStatusInfo = "SMS OTP sent to ${result.destination}. Check your SMS inbox — for security, the OTP is never shown in this app."
+                            when (val res = verificationService.sendEmailVerification(emailAddress)) {
+                                is EmailOtpDispatchResult.CodeSent -> {
+                                    val now = System.currentTimeMillis()
+                                    sessionId = res.sessionId
+                                    emailOtpInput = ""
+                                    attemptState = attemptState.recordDispatched(
+                                        nowMs = now,
+                                        expiresInSeconds = res.expiresInSeconds
+                                    )
+                                    nowMs = now
+                                    statusInfo = res.message
                                 }
-                                is OtpDispatchResult.AutoVerified -> {
-                                    phoneDispatchedTo = result.destination
-                                    phoneAttemptState = phoneAttemptState.markVerified()
-                                    phoneStatusInfo = result.message
-                                    onVerified(OtpChannel.PHONE_SMS, result.destination)
+                                is EmailOtpDispatchResult.VerificationLinkSent -> {
+                                    val now = System.currentTimeMillis()
+                                    emailLinkSent = true
+                                    attemptState = attemptState.recordDispatched(nowMs = now)
+                                    nowMs = now
+                                    statusInfo = res.message
                                 }
-                                is OtpDispatchResult.VerificationLinkSent -> {
-                                    phoneStatusInfo = result.message
+                                is EmailOtpDispatchResult.AlreadyVerified -> {
+                                    attemptState = attemptState.markVerified()
+                                    statusInfo = res.message
+                                    onVerified(res.email)
                                 }
-                                is OtpDispatchResult.Failed -> {
-                                    phoneError = result.message
+                                is EmailOtpDispatchResult.Failed -> {
+                                    errorMessage = res.message
                                 }
                             }
-                            phoneBusy = false
+                            busy = false
                         }
                     },
-                    modifier = Modifier.fillMaxWidth().testTag("send_phone_otp_button")
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("send_email_otp_button")
                 )
 
-                if (phoneVerificationId != null) {
+                if (mode == EmailVerificationMode.SERVER_EMAIL_OTP && sessionId != null) {
                     Spacer(Modifier.height(12.dp))
                     VayalxTextField(
-                        value = phoneOtpInput,
+                        value = emailOtpInput,
                         onValueChange = {
-                            phoneOtpInput = it.filter { ch -> ch.isDigit() }.take(6)
-                            phoneError = null
+                            emailOtpInput = it.filter { ch -> ch.isDigit() }.take(6)
+                            errorMessage = null
                         },
-                        label = "Enter 6-digit SMS OTP",
-                        placeholder = "6-digit code from SMS",
-                        enabled = !phoneAttemptState.isLockedOut && !phoneBusy,
+                        label = "Enter 6-Digit Email OTP",
+                        placeholder = "6-digit numerical code",
+                        enabled = !attemptState.isLockedOut && !isCodeExpired && !busy,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        isError = phoneError != null || phoneAttemptState.isLockedOut,
-                        supportingText = if (phoneAttemptState.isLockedOut) {
-                            "Maximum 3 invalid attempts reached. Tap 'Request New SMS OTP' or verify with Email ID."
-                        } else {
-                            "Attempts remaining: ${phoneAttemptState.remainingAttempts} of ${phoneAttemptState.maxAttempts}"
+                        isError = errorMessage != null || attemptState.isLockedOut || isCodeExpired,
+                        supportingText = when {
+                            isCodeExpired -> "Code expired. Request a new 6-digit Email OTP above."
+                            attemptState.isLockedOut -> "Maximum 3 invalid attempts reached. Request a new Email OTP above."
+                            else -> "Attempts remaining: ${attemptState.remainingAttempts} of ${attemptState.maxAttempts}"
                         },
-                        modifier = Modifier.testTag("phone_otp_input")
+                        modifier = Modifier.testTag("email_otp_input")
                     )
                     Spacer(Modifier.height(12.dp))
                     VayalxPrimaryButton(
-                        text = if (phoneAttemptState.isLockedOut) "Attempts Exhausted (Locked)" else "Verify SMS OTP",
-                        loading = phoneBusy,
-                        enabled = !phoneBusy && !phoneAttemptState.isLockedOut && phoneOtpInput.length == 6,
-                        onClick = {
-                            val verId = phoneVerificationId ?: return@VayalxPrimaryButton
-                            val dest = phoneDispatchedTo ?: phoneNumber.trim()
-                            phoneBusy = true
-                            phoneError = null
-                            scope.launch {
-                                when (val res = otpService.verifyPhoneSmsOtp(verId, dest, phoneOtpInput)) {
-                                    is OtpVerifyResult.Verified -> {
-                                        phoneAttemptState = phoneAttemptState.markVerified()
-                                        phoneStatusInfo = res.message
-                                        onVerified(OtpChannel.PHONE_SMS, dest)
-                                    }
-                                    is OtpVerifyResult.InvalidOtp -> {
-                                        val nextState = phoneAttemptState.recordInvalidAttempt()
-                                        phoneAttemptState = nextState
-                                        phoneOtpInput = ""
-                                        phoneError = if (nextState.isLockedOut) {
-                                            "Invalid OTP. Maximum 3 attempts reached — access denied for this code. Request a new SMS OTP or switch to Email ID."
-                                        } else {
-                                            "Invalid OTP. ${nextState.remainingAttempts} attempt(s) remaining."
-                                        }
-                                    }
-                                    is OtpVerifyResult.Failed -> {
-                                        phoneError = res.message
-                                    }
-                                }
-                                phoneBusy = false
-                            }
-                        },
-                        modifier = Modifier.fillMaxWidth().testTag("verify_phone_otp_button")
-                    )
-                }
-            }
-        } else {
-            // EMAIL VERIFICATION / EMAIL OTP CHANNEL
-            VayalxCard {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Email ID Verification", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
-                        Text(
-                            text = emailAddress.ifBlank { "Signed-in Google Email" },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    VayalxStatusBadge(
                         text = when {
-                            isEmailAlreadyVerified && !otpService.isCustomOtpBackendConfigured -> "EMAIL VERIFIED"
-                            emailVerificationId != null && emailAttemptState.isLockedOut -> "LOCKED (0/3)"
-                            emailVerificationId != null -> "${emailAttemptState.remainingAttempts}/3 LEFT"
-                            else -> "EMAIL"
+                            isCodeExpired -> "Code Expired"
+                            attemptState.isLockedOut -> "Attempts Exhausted (Locked)"
+                            else -> "Verify 6-Digit Email OTP"
                         },
-                        tone = if (isEmailAlreadyVerified && !otpService.isCustomOtpBackendConfigured) BadgeTone.VERIFIED else BadgeTone.INFO
-                    )
-                }
-                Spacer(Modifier.height(12.dp))
-
-                if (!emailStatusInfo.isNullOrBlank()) {
-                    Text(
-                        text = emailStatusInfo!!,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Spacer(Modifier.height(10.dp))
-                }
-                if (!emailError.isNullOrBlank()) {
-                    VayalxErrorState(message = emailError!!)
-                    Spacer(Modifier.height(10.dp))
-                }
-
-                if (isEmailAlreadyVerified && !otpService.isCustomOtpBackendConfigured) {
-                    Text(
-                        text = "Your Google Email ID ($emailAddress) is already verified. You can proceed directly without requesting an SMS OTP.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Spacer(Modifier.height(12.dp))
-                    VayalxPrimaryButton(
-                        text = "Proceed with Verified Email",
-                        icon = Icons.Outlined.VerifiedUser,
+                        loading = busy,
+                        enabled = !busy && !attemptState.isLockedOut && !isCodeExpired && emailOtpInput.length == 6,
                         onClick = {
-                            emailAttemptState = emailAttemptState.markVerified()
-                            onVerified(OtpChannel.EMAIL, emailAddress)
-                        },
-                        modifier = Modifier.fillMaxWidth().testTag("proceed_verified_email_button")
-                    )
-                } else {
-                    VayalxSecondaryButton(
-                        text = when {
-                            emailBusy -> "Sending..."
-                            otpService.isCustomOtpBackendConfigured && emailAttemptState.isLockedOut -> "Request New Email OTP"
-                            otpService.isCustomOtpBackendConfigured && emailVerificationId == null -> "Send Email OTP"
-                            otpService.isCustomOtpBackendConfigured -> "Resend Email OTP"
-                            !emailLinkSent -> "Send Verification Email"
-                            else -> "Resend Verification Email"
-                        },
-                        enabled = !emailBusy,
-                        onClick = {
-                            emailBusy = true
-                            emailError = null
-                            emailStatusInfo = null
+                            val activeSession = sessionId ?: return@VayalxPrimaryButton
+                            busy = true
+                            errorMessage = null
                             scope.launch {
-                                when (val res = otpService.sendEmailVerificationOrOtp(emailAddress)) {
-                                    is OtpDispatchResult.CodeSent -> {
-                                        emailVerificationId = res.verificationId
+                                when (val res = verificationService.verifyServerEmailOtp(activeSession, emailAddress, emailOtpInput)) {
+                                    is EmailOtpVerifyResult.Verified -> {
+                                        attemptState = attemptState.markVerified()
+                                        statusInfo = res.message
+                                        onVerified(res.email)
+                                    }
+                                    is EmailOtpVerifyResult.Expired -> {
                                         emailOtpInput = ""
-                                        emailAttemptState = OtpAttemptState()
-                                        emailStatusInfo = "Email OTP sent to ${res.destination}. Check your email inbox — OTP is never shown in this app."
+                                        errorMessage = res.message
                                     }
-                                    is OtpDispatchResult.AutoVerified -> {
-                                        emailAttemptState = emailAttemptState.markVerified()
-                                        emailStatusInfo = res.message
-                                        onVerified(OtpChannel.EMAIL, res.destination)
+                                    is EmailOtpVerifyResult.InvalidOtp -> {
+                                        val next = attemptState.recordInvalidAttempt()
+                                        attemptState = next
+                                        emailOtpInput = ""
+                                        errorMessage = if (next.isLockedOut) {
+                                            "Invalid OTP. Maximum 3 attempts reached — request a new Email OTP."
+                                        } else {
+                                            "Invalid OTP. ${next.remainingAttempts} attempt(s) remaining."
+                                        }
                                     }
-                                    is OtpDispatchResult.VerificationLinkSent -> {
-                                        emailLinkSent = true
-                                        emailStatusInfo = res.message
-                                    }
-                                    is OtpDispatchResult.Failed -> {
-                                        emailError = res.message
+                                    is EmailOtpVerifyResult.Failed -> {
+                                        errorMessage = res.message
                                     }
                                 }
-                                emailBusy = false
+                                busy = false
                             }
                         },
-                        modifier = Modifier.fillMaxWidth().testTag("send_email_otp_button")
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("verify_email_otp_button")
                     )
-
-                    if (emailVerificationId != null) {
-                        Spacer(Modifier.height(12.dp))
-                        VayalxTextField(
-                            value = emailOtpInput,
-                            onValueChange = {
-                                emailOtpInput = it.filter { ch -> ch.isDigit() }.take(6)
-                                emailError = null
-                            },
-                            label = "Enter 6-digit Email OTP",
-                            placeholder = "6-digit code from email",
-                            enabled = !emailAttemptState.isLockedOut && !emailBusy,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            isError = emailError != null || emailAttemptState.isLockedOut,
-                            supportingText = if (emailAttemptState.isLockedOut) {
-                                "Maximum 3 invalid attempts reached. Request a new Email OTP."
-                            } else {
-                                "Attempts remaining: ${emailAttemptState.remainingAttempts} of ${emailAttemptState.maxAttempts}"
-                            },
-                            modifier = Modifier.testTag("email_otp_input")
-                        )
-                        Spacer(Modifier.height(12.dp))
-                        VayalxPrimaryButton(
-                            text = if (emailAttemptState.isLockedOut) "Attempts Exhausted (Locked)" else "Verify Email OTP",
-                            loading = emailBusy,
-                            enabled = !emailBusy && !emailAttemptState.isLockedOut && emailOtpInput.length == 6,
-                            onClick = {
-                                emailBusy = true
-                                emailError = null
-                                scope.launch {
-                                    when (val res = otpService.verifyEmailOtpOrStatus(emailVerificationId, emailAddress, emailOtpInput)) {
-                                        is OtpVerifyResult.Verified -> {
-                                            emailAttemptState = emailAttemptState.markVerified()
-                                            emailStatusInfo = res.message
-                                            onVerified(OtpChannel.EMAIL, emailAddress)
-                                        }
-                                        is OtpVerifyResult.InvalidOtp -> {
-                                            val next = emailAttemptState.recordInvalidAttempt()
-                                            emailAttemptState = next
-                                            emailOtpInput = ""
-                                            emailError = if (next.isLockedOut) {
-                                                "Invalid OTP. Maximum 3 attempts reached — request a new Email OTP."
-                                            } else {
-                                                "Invalid OTP. ${next.remainingAttempts} attempt(s) remaining."
-                                            }
-                                        }
-                                        is OtpVerifyResult.Failed -> {
-                                            emailError = res.message
-                                        }
+                } else if (mode == EmailVerificationMode.FIREBASE_EMAIL_LINK && emailLinkSent) {
+                    Spacer(Modifier.height(12.dp))
+                    VayalxPrimaryButton(
+                        text = "I Verified My Email — Check Status",
+                        loading = busy,
+                        enabled = !busy,
+                        onClick = {
+                            busy = true
+                            errorMessage = null
+                            scope.launch {
+                                when (val res = verificationService.verifyFirebaseEmailStatus(emailAddress)) {
+                                    is EmailOtpVerifyResult.Verified -> {
+                                        attemptState = attemptState.markVerified()
+                                        statusInfo = res.message
+                                        onVerified(res.email)
                                     }
-                                    emailBusy = false
+                                    is EmailOtpVerifyResult.InvalidOtp -> errorMessage = res.message
+                                    is EmailOtpVerifyResult.Expired -> errorMessage = res.message
+                                    is EmailOtpVerifyResult.Failed -> errorMessage = res.message
                                 }
-                            },
-                            modifier = Modifier.fillMaxWidth().testTag("verify_email_otp_button")
-                        )
-                    } else if (emailLinkSent) {
-                        Spacer(Modifier.height(12.dp))
-                        VayalxPrimaryButton(
-                            text = "I Verified My Email — Check Status",
-                            loading = emailBusy,
-                            enabled = !emailBusy,
-                            onClick = {
-                                emailBusy = true
-                                emailError = null
-                                scope.launch {
-                                    when (val res = otpService.verifyEmailOtpOrStatus(null, emailAddress, "")) {
-                                        is OtpVerifyResult.Verified -> {
-                                            emailAttemptState = emailAttemptState.markVerified()
-                                            onVerified(OtpChannel.EMAIL, emailAddress)
-                                        }
-                                        is OtpVerifyResult.InvalidOtp -> emailError = res.message
-                                        is OtpVerifyResult.Failed -> emailError = res.message
-                                    }
-                                    emailBusy = false
-                                }
-                            },
-                            modifier = Modifier.fillMaxWidth().testTag("check_email_verified_button")
-                        )
-                    }
+                                busy = false
+                            }
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("check_email_verified_button")
+                    )
                 }
             }
         }
@@ -562,22 +436,20 @@ fun ContactOtpVerificationCard(
 }
 
 /**
- * Returning-user Login Identity Verification Gate (for Farmers, Customers, Delivery Partners).
- * Administrators bypass this screen and enter the Admin portal directly via pre-authorized Gmail.
+ * Returning-user Login Email Verification Gate (for Farmers, Customers, Delivery Partners).
+ * Administrators bypass this screen and enter the Admin portal directly via pre-authorized verified Gmail.
  */
 @Composable
-fun LoginIdentityVerificationGateScreen(
+fun LoginEmailVerificationGateScreen(
     account: UserAccount,
     isEmailVerified: Boolean,
     language: AppLanguage,
     onLanguageChange: (AppLanguage) -> Unit,
-    onVerificationPassed: (OtpChannel) -> Unit,
+    onVerificationPassed: (verifiedEmail: String) -> Unit,
     onSignOut: () -> Unit
 ) {
     val strings = vayalxStrings()
-    var phoneInput by remember(account.phone) { mutableStateOf(account.phone) }
     var verified by remember { mutableStateOf(false) }
-    var verifiedChannel by remember { mutableStateOf<OtpChannel?>(null) }
 
     Box(
         modifier = Modifier
@@ -602,12 +474,12 @@ fun LoginIdentityVerificationGateScreen(
             ) {
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
-                        text = "LOGIN VERIFICATION",
+                        text = "EMAIL VERIFICATION",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Text(
-                        text = "Verify Your Identity",
+                        text = "Verify Your Email",
                         style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold)
                     )
                 }
@@ -628,21 +500,17 @@ fun LoginIdentityVerificationGateScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    Icon(Icons.Outlined.Lock, contentDescription = "Protected Login", tint = MaterialTheme.colorScheme.primary)
+                    Icon(Icons.Outlined.Lock, contentDescription = "Protected Email Login", tint = MaterialTheme.colorScheme.primary)
                 }
             }
 
-            ContactOtpVerificationCard(
-                phoneNumber = phoneInput,
-                onPhoneNumberChange = { phoneInput = it },
+            EmailVerificationCard(
                 emailAddress = account.email,
                 isEmailAlreadyVerified = isEmailVerified,
                 isVerified = verified,
-                verifiedChannel = verifiedChannel,
-                onVerified = { channel, _ ->
+                onVerified = { email ->
                     verified = true
-                    verifiedChannel = channel
-                    onVerificationPassed(channel)
+                    onVerificationPassed(email)
                 }
             )
 
@@ -650,7 +518,9 @@ fun LoginIdentityVerificationGateScreen(
             VayalxSecondaryButton(
                 text = strings.signOut,
                 onClick = onSignOut,
-                modifier = Modifier.fillMaxWidth().testTag("login_otp_sign_out_button")
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("login_otp_sign_out_button")
             )
         }
     }

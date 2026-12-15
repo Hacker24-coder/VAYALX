@@ -1,5 +1,16 @@
 {
   "entities": {
+    "PlatformPricingConfig": {
+      "title": "PlatformPricingConfig",
+      "description": "Administrator-managed VAYALX platform fee percentage strictly bounded between 1% and 3% of product subtotal.",
+      "type": "object",
+      "properties": {
+        "platformFeePercent": { "type": "number" },
+        "updatedByAdminEmail": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["platformFeePercent", "updatedAt"]
+    },
     "UserAccount": {
       "title": "UserAccount",
       "description": "Immutable role-locked VAYALX user account keyed by Firebase Auth UID.",
@@ -94,7 +105,7 @@
     },
     "Order": {
       "title": "Order",
-      "description": "Customer checkout order with immutable delivery pricing snapshot.",
+      "description": "Prepaid UPI customer order with immutable three-party pricing breakdown and separate payment, order, and settlement statuses.",
       "type": "object",
       "properties": {
         "customerId": { "type": "string" },
@@ -104,18 +115,24 @@
         "farmerIds": { "type": "array" },
         "totalProductSubtotal": { "type": "number" },
         "totalDeliveryAllocation": { "type": "number" },
+        "platformFeePercent": { "type": "number" },
+        "platformFeeAmount": { "type": "number" },
         "grandTotal": { "type": "number" },
-        "paymentStatus": { "type": "string", "enum": ["AWAITING_GATEWAY_CONFIG", "AWAITING_VERIFICATION", "VERIFIED_PAID", "FAILED", "REFUND_REQUESTED", "REFUNDED"] },
-        "orderStatus": { "type": "string", "enum": ["PLACED", "CONFIRMED", "IN_PROGRESS", "COMPLETED", "CANCELLED"] },
+        "paymentStatus": { "type": "string", "enum": ["CREATED", "PENDING", "CAPTURED", "FAILED", "REFUNDED", "PARTIALLY_REFUNDED"] },
+        "orderStatus": { "type": "string", "enum": ["AWAITING_FARMER", "ACCEPTED", "PREPARING", "AWAITING_PICKUP", "OUT_FOR_DELIVERY", "DELIVERED", "CANCELLED", "DISPUTED"] },
+        "settlementStatus": { "type": "string", "enum": ["NOT_ELIGIBLE", "AWAITING_ADMIN_REVIEW", "APPROVED", "TRANSFER_INITIATED", "TRANSFER_PENDING", "SETTLED", "FAILED", "REVERSED"] },
+        "customerReceiptConfirmed": { "type": "boolean" },
+        "deliveryVerifiedByAdmin": { "type": "boolean" },
+        "disputeStatus": { "type": "string", "enum": ["NONE", "OPEN", "UNDER_REVIEW", "RESOLVED"] },
         "cancellationReason": { "type": "string" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["customerId", "customerName", "deliveryAddress", "district", "farmerIds", "totalProductSubtotal", "totalDeliveryAllocation", "grandTotal", "paymentStatus", "orderStatus", "createdAt", "updatedAt"]
+      "required": ["customerId", "customerName", "deliveryAddress", "district", "farmerIds", "totalProductSubtotal", "totalDeliveryAllocation", "platformFeePercent", "platformFeeAmount", "grandTotal", "paymentStatus", "orderStatus", "settlementStatus", "customerReceiptConfirmed", "deliveryVerifiedByAdmin", "disputeStatus", "createdAt", "updatedAt"]
     },
     "FarmerOrderGroup": {
       "title": "FarmerOrderGroup",
-      "description": "Independent per-farmer slice of a multi-farmer order with isolated delivery allocation.",
+      "description": "Independent per-farmer slice of a multi-farmer order with isolated delivery allocation and zero platform fee deduction from farmer earnings.",
       "type": "object",
       "properties": {
         "orderId": { "type": "string" },
@@ -130,6 +147,8 @@
         "appliedRatePerKg": { "type": "number" },
         "deliveryAllocation": { "type": "number" },
         "productSubtotal": { "type": "number" },
+        "platformFeePercent": { "type": "number" },
+        "platformFeeAmount": { "type": "number" },
         "groupStatus": { "type": "string", "enum": ["PENDING", "ACCEPTED", "PREPARING", "READY_FOR_PICKUP", "PICKED_UP", "COMPLETED", "REJECTED", "CANCELLED"] },
         "deliveryAssignmentId": { "type": "string" },
         "createdAt": { "type": "string", "format": "date-time" },
@@ -139,7 +158,7 @@
     },
     "DeliveryAssignment": {
       "title": "DeliveryAssignment",
-      "description": "Atomically claimed delivery assignment progressing through 7 fulfillment stages.",
+      "description": "Atomically claimed delivery assignment progressing through 7 fulfillment stages (prepaid UPI only, zero cash collection).",
       "type": "object",
       "properties": {
         "orderId": { "type": "string" },
@@ -194,7 +213,7 @@
     },
     "PaymentRecord": {
       "title": "PaymentRecord",
-      "description": "Razorpay transaction record with server verification guard.",
+      "description": "Strict prepaid UPI-only gateway payment record (COD, cards, net banking, and manual payment references disabled).",
       "type": "object",
       "properties": {
         "orderId": { "type": "string" },
@@ -204,16 +223,56 @@
         "gatewayProvider": { "type": "string" },
         "gatewayOrderId": { "type": "string" },
         "gatewayPaymentId": { "type": "string" },
-        "status": { "type": "string", "enum": ["AWAITING_GATEWAY_CONFIG", "AWAITING_VERIFICATION", "VERIFIED_PAID", "FAILED", "REFUND_REQUESTED", "REFUNDED"] },
+        "paymentMethod": { "type": "string", "enum": ["UPI"] },
+        "payerInstrumentSummary": { "type": "string" },
+        "billingPhone": { "type": "string" },
+        "billingEmail": { "type": "string" },
+        "gatewaySignatureVerified": { "type": "boolean" },
+        "webhookEventId": { "type": "string" },
+        "status": { "type": "string", "enum": ["CREATED", "PENDING", "CAPTURED", "FAILED", "REFUNDED", "PARTIALLY_REFUNDED"] },
         "verificationNote": { "type": "string" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["orderId", "customerId", "amount", "currency", "gatewayProvider", "status", "createdAt", "updatedAt"]
+      "required": ["orderId", "customerId", "amount", "currency", "gatewayProvider", "paymentMethod", "status", "createdAt", "updatedAt"]
+    },
+    "SettlementReviewRequest": {
+      "title": "SettlementReviewRequest",
+      "description": "Order-keyed controlled settlement review record enforcing immutable three-party allocations, anti-duplicate guards, and administrator approval before provider Route transfers.",
+      "type": "object",
+      "properties": {
+        "orderId": { "type": "string" },
+        "paymentId": { "type": "string" },
+        "customerId": { "type": "string" },
+        "customerName": { "type": "string" },
+        "farmerIds": { "type": "array" },
+        "deliveryPartnerIds": { "type": "array" },
+        "paymentStatus": { "type": "string", "enum": ["CREATED", "PENDING", "CAPTURED", "FAILED", "REFUNDED", "PARTIALLY_REFUNDED"] },
+        "orderStatus": { "type": "string", "enum": ["AWAITING_FARMER", "ACCEPTED", "PREPARING", "AWAITING_PICKUP", "OUT_FOR_DELIVERY", "DELIVERED", "CANCELLED", "DISPUTED"] },
+        "deliveryStatus": { "type": "string", "enum": ["WAITING_FOR_ASSIGNMENT", "ASSIGNED", "ACCEPTED", "REACHED_FARMER", "PICKED_UP", "OUT_FOR_DELIVERY", "DELIVERED", "FAILED", "CANCELLED"] },
+        "customerReceiptConfirmed": { "type": "boolean" },
+        "deliveryVerifiedByAdmin": { "type": "boolean" },
+        "refundDisputeStatus": { "type": "string" },
+        "farmerAllocation": { "type": "number" },
+        "deliveryAllocation": { "type": "number" },
+        "platformFeePercent": { "type": "number" },
+        "platformFeeAmount": { "type": "number" },
+        "grandTotal": { "type": "number" },
+        "settlementStatus": { "type": "string", "enum": ["NOT_ELIGIBLE", "AWAITING_ADMIN_REVIEW", "APPROVED", "TRANSFER_INITIATED", "TRANSFER_PENDING", "SETTLED", "FAILED", "REVERSED"] },
+        "transferStatus": { "type": "string", "enum": ["NOT_ELIGIBLE", "AWAITING_ADMIN_REVIEW", "APPROVED", "TRANSFER_INITIATED", "TRANSFER_PENDING", "SETTLED", "FAILED", "REVERSED"] },
+        "gatewayTransferId": { "type": "string" },
+        "idempotencyKey": { "type": "string" },
+        "reviewedByAdminEmail": { "type": "string" },
+        "decisionReason": { "type": "string" },
+        "providerNote": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["orderId", "paymentId", "customerId", "customerName", "farmerIds", "deliveryPartnerIds", "paymentStatus", "orderStatus", "deliveryStatus", "customerReceiptConfirmed", "deliveryVerifiedByAdmin", "refundDisputeStatus", "farmerAllocation", "deliveryAllocation", "platformFeePercent", "platformFeeAmount", "grandTotal", "settlementStatus", "transferStatus", "idempotencyKey", "createdAt", "updatedAt"]
     },
     "RefundRecord": {
       "title": "RefundRecord",
-      "description": "Customer refund request and administrative settlement record.",
+      "description": "Customer refund request and gateway processing record.",
       "type": "object",
       "properties": {
         "orderId": { "type": "string" },
@@ -222,6 +281,7 @@
         "amount": { "type": "number" },
         "reason": { "type": "string" },
         "status": { "type": "string", "enum": ["REQUESTED", "APPROVED", "PROCESSED", "REJECTED"] },
+        "gatewayRefundId": { "type": "string" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -229,7 +289,7 @@
     },
     "SettlementRecord": {
       "title": "SettlementRecord",
-      "description": "Payout tracking separating 100% farmer product subtotal and delivery allocation.",
+      "description": "Recipient payout tracking separating 100% farmer product subtotal and 100% delivery allocation.",
       "type": "object",
       "properties": {
         "orderId": { "type": "string" },
@@ -237,7 +297,9 @@
         "recipientId": { "type": "string" },
         "recipientRole": { "type": "string", "enum": ["FARMER", "DELIVERY_PARTNER"] },
         "amount": { "type": "number" },
-        "status": { "type": "string", "enum": ["PENDING", "COMPLETED"] },
+        "status": { "type": "string", "enum": ["NOT_ELIGIBLE", "AWAITING_ADMIN_REVIEW", "APPROVED", "TRANSFER_INITIATED", "TRANSFER_PENDING", "SETTLED", "FAILED", "REVERSED"] },
+        "gatewayTransferId": { "type": "string" },
+        "decisionReason": { "type": "string" },
         "referenceNote": { "type": "string" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -246,12 +308,12 @@
     },
     "LedgerEntry": {
       "title": "LedgerEntry",
-      "description": "Immutable financial ledger separating product subtotal from delivery allocation.",
+      "description": "Immutable financial ledger separating 100% farmer subtotal, 100% delivery allocation, and VAYALX platform revenue.",
       "type": "object",
       "properties": {
         "orderId": { "type": "string" },
         "groupId": { "type": "string" },
-        "entryType": { "type": "string", "enum": ["PRODUCT_SUBTOTAL", "DELIVERY_ALLOCATION", "REFUND"] },
+        "entryType": { "type": "string", "enum": ["PRODUCT_SUBTOTAL", "DELIVERY_ALLOCATION", "PLATFORM_FEE", "REFUND"] },
         "payerId": { "type": "string" },
         "beneficiaryId": { "type": "string" },
         "amount": { "type": "number" },
@@ -345,6 +407,10 @@
     }
   },
   "firestore": {
+    "/platformConfig/{docId}": {
+      "schema": { "$ref": "#/entities/PlatformPricingConfig" },
+      "description": "Configurable VAYALX platform fee percentage (1%–3% of product subtotal)."
+    },
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/UserAccount" },
       "description": "Immutable occupation-locked accounts keyed by Auth UID."
@@ -367,7 +433,7 @@
     },
     "/orders/{orderId}": {
       "schema": { "$ref": "#/entities/Order" },
-      "description": "Customer checkout orders with frozen pricing snapshots."
+      "description": "Prepaid UPI customer orders with immutable three-party pricing breakdown."
     },
     "/farmerOrderGroups/{groupId}": {
       "schema": { "$ref": "#/entities/FarmerOrderGroup" },
@@ -379,19 +445,23 @@
     },
     "/payments/{paymentId}": {
       "schema": { "$ref": "#/entities/PaymentRecord" },
-      "description": "Payment verification records."
+      "description": "Strict UPI-only gateway payment verification records."
+    },
+    "/settlementRequests/{orderId}": {
+      "schema": { "$ref": "#/entities/SettlementReviewRequest" },
+      "description": "Controlled order-level settlement review records keyed by orderId to prevent duplicate approvals/transfers."
     },
     "/refunds/{refundId}": {
       "schema": { "$ref": "#/entities/RefundRecord" },
-      "description": "Refund requests and processing states."
+      "description": "Refund requests and gateway processing states."
     },
     "/settlements/{settlementId}": {
       "schema": { "$ref": "#/entities/SettlementRecord" },
-      "description": "Farmer and delivery partner payout settlements."
+      "description": "Farmer and delivery partner payout settlement records."
     },
     "/ledgerEntries/{entryId}": {
       "schema": { "$ref": "#/entities/LedgerEntry" },
-      "description": "Immutable financial ledger separating 100% farmer product subtotals and delivery allocations."
+      "description": "Immutable financial ledger separating 100% farmer subtotal, 100% delivery allocation, and VAYALX platform revenue."
     },
     "/reviews/{reviewId}": {
       "schema": { "$ref": "#/entities/Review" },

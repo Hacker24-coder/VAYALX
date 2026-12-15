@@ -76,7 +76,9 @@ import com.example.data.remote.RazorpayPaymentGateway
 import com.example.domain.model.DeliveryAssignment
 import com.example.domain.model.GovernmentScheme
 import com.example.domain.model.PRE_AUTHORIZED_ADMIN_EMAILS
+import com.example.domain.model.PaymentStatus
 import com.example.domain.model.ProductStatus
+import com.example.domain.model.SettlementStatus
 import com.example.domain.model.UserAccount
 import com.example.domain.model.UserRole
 import com.example.domain.model.VerificationStatus
@@ -125,8 +127,9 @@ private enum class AdminTab(
 }
 
 private enum class AdminLibrarySection(val label: String, val icon: ImageVector) {
+    SETTLEMENTS("Settlements", Icons.Outlined.Payments),
     OPS("Ops", Icons.AutoMirrored.Outlined.FactCheck),
-    LEDGER("Ledger", Icons.Outlined.Payments),
+    LEDGER("Ledger", Icons.Outlined.AccountBalance),
     SCHEMES("Schemes", Icons.Outlined.AccountBalance),
     AUDIT("Audit", Icons.Outlined.History)
 }
@@ -149,7 +152,7 @@ fun AdminPortalScreen(
     val busyIds by viewModel.busyIds.collectAsStateWithLifecycle()
 
     var selectedTab by remember { mutableIntStateOf(0) }
-    var selectedLibrarySection by remember { mutableStateOf(AdminLibrarySection.OPS) }
+    var selectedLibrarySection by remember { mutableStateOf(AdminLibrarySection.SETTLEMENTS) }
     var showSchemeDialog by remember { mutableStateOf(false) }
     var trackedDelivery by remember { mutableStateOf<DeliveryAssignment?>(null) }
     val allDeliveries by viewModel.deliveries.collectAsStateWithLifecycle()
@@ -244,6 +247,7 @@ fun AdminPortalScreen(
                             val payments by viewModel.payments.collectAsStateWithLifecycle()
                             val refunds by viewModel.refunds.collectAsStateWithLifecycle()
                             val settlements by viewModel.settlements.collectAsStateWithLifecycle()
+                            val settlementRequests by viewModel.settlementRequests.collectAsStateWithLifecycle()
                             val complaints by viewModel.complaints.collectAsStateWithLifecycle()
                             val schemes by viewModel.schemes.collectAsStateWithLifecycle()
                             val auditLogs by viewModel.auditLogs.collectAsStateWithLifecycle()
@@ -254,8 +258,11 @@ fun AdminPortalScreen(
                             val verifiedCount = remember(users) { users.count { it.parsedVerification == VerificationStatus.VERIFIED } }
                             val pendingCount = remember(users) { users.count { it.parsedVerification == VerificationStatus.PENDING } }
                             val activeDeliveries = remember(deliveries) { deliveries.count { !it.parsedStatus.terminal } }
-                            val pendingEscrowCount = remember(payments) {
-                                payments.count { it.status == "AWAITING_VERIFICATION" || it.status == "AWAITING_GATEWAY_CONFIG" }
+                            val awaitingReviewCount = remember(settlementRequests) {
+                                settlementRequests.count { it.parsedSettlementStatus == SettlementStatus.AWAITING_ADMIN_REVIEW }
+                            }
+                            val pendingPaymentsCount = remember(payments) {
+                                payments.count { it.parsedStatus == PaymentStatus.CREATED || it.parsedStatus == PaymentStatus.PENDING }
                             }
                             val gmvInr = remember(orders) { orders.sumOf { it.grandTotal } }
                             val openComplaintsCount = remember(complaints) { complaints.count { it.status != "RESOLVED" } }
@@ -267,9 +274,9 @@ fun AdminPortalScreen(
                             ) {
                                 item {
                                     SwiggyInvertedHeroCard(
-                                        eyebrow = "PLATFORM GMV",
+                                        eyebrow = "PLATFORM GMV (UPI ONLY)",
                                         headline = formatInr(gmvInr),
-                                        subtitle = "${orders.size} total orders · $pendingEscrowCount escrow approvals pending",
+                                        subtitle = "${orders.size} total orders · $awaitingReviewCount settlements awaiting review",
                                         metrics = listOf(
                                             SwiggyHeroMetric("Farmers", "$farmerCount"),
                                             SwiggyHeroMetric("Buyers", "$customerCount"),
@@ -281,18 +288,30 @@ fun AdminPortalScreen(
                                 item {
                                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                         VayalxKpiCard(
+                                            label = "Review Queue",
+                                            value = "$awaitingReviewCount",
+                                            subtitle = "Pending UPI: $pendingPaymentsCount",
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        VayalxKpiCard(
                                             label = "Pending Verify",
                                             value = "$pendingCount",
                                             subtitle = "Verified: $verifiedCount",
                                             modifier = Modifier.weight(1f)
                                         )
-                                        VayalxKpiCard(
-                                            label = "Products",
-                                            value = "${products.size}",
-                                            subtitle = "Escrow: $pendingEscrowCount",
-                                            modifier = Modifier.weight(1f)
-                                        )
                                     }
+                                }
+                                item {
+                                    VayalxPrimaryButton(
+                                        text = "Open Review Settlements ($awaitingReviewCount Ready)",
+                                        onClick = {
+                                            selectedLibrarySection = AdminLibrarySection.SETTLEMENTS
+                                            selectedTab = AdminTab.LIBRARY.ordinal
+                                        },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("admin_open_review_settlements_button")
+                                    )
                                 }
                                 item {
                                     VayalxBarChart(
@@ -536,6 +555,7 @@ fun AdminPortalScreen(
                             val complaints by viewModel.complaints.collectAsStateWithLifecycle()
                             val deliveries by viewModel.deliveries.collectAsStateWithLifecycle()
                             val settlements by viewModel.settlements.collectAsStateWithLifecycle()
+                            val settlementRequests by viewModel.settlementRequests.collectAsStateWithLifecycle()
                             val refunds by viewModel.refunds.collectAsStateWithLifecycle()
                             val payments by viewModel.payments.collectAsStateWithLifecycle()
                             val schemes by viewModel.schemes.collectAsStateWithLifecycle()
@@ -551,7 +571,7 @@ fun AdminPortalScreen(
                                 verticalArrangement = Arrangement.spacedBy(16.dp)
                             ) {
                                 item {
-                                    VayalxSectionHeader(title = "Library")
+                                    VayalxSectionHeader(title = "Operations & Finance")
                                     Spacer(Modifier.height(6.dp))
                                     SwiggySegmentedPillRow(
                                         options = libraryOptions,
@@ -562,6 +582,20 @@ fun AdminPortalScreen(
                                 }
 
                                 when (selectedLibrarySection) {
+                                    AdminLibrarySection.SETTLEMENTS -> {
+                                        item {
+                                            AdminReviewSettlementsCardList(
+                                                requests = settlementRequests,
+                                                orderMap = orderMap,
+                                                busyIds = busyIds,
+                                                onVerifyDelivery = { order -> viewModel.verifyDeliveryCompletion(order) },
+                                                onApproveRelease = { req, reason -> viewModel.approveSettlementRelease(req, reason) },
+                                                onRejectRelease = { req, reason -> viewModel.rejectSettlementRelease(req, reason) },
+                                                onSyncTransferStatus = { req -> viewModel.syncSettlementTransferStatus(req) }
+                                            )
+                                        }
+                                    }
+
                                     AdminLibrarySection.OPS -> {
                                         item {
                                             VayalxSectionHeader("Product Moderation", subtitle = "${products.size} catalog listings")
@@ -697,21 +731,22 @@ fun AdminPortalScreen(
                                     AdminLibrarySection.LEDGER -> {
                                         item {
                                             VayalxSectionHeader(
-                                                title = "Customer Escrow Payments",
-                                                subtitle = "Customer payments arrive with Administration first. Approve to split funds to Farmer & Delivery Partner."
+                                                title = "Customer UPI Gateway Payments",
+                                                subtitle = "Gateway-verified UPI captures only. Settlements are released exclusively from Review Settlements."
                                             )
                                         }
                                         if (payments.isEmpty()) {
                                             item {
                                                 VayalxEmptyState(
-                                                    title = "No Payments Yet",
-                                                    description = "Incoming customer payments awaiting admin approval will appear here."
+                                                    title = "No UPI Payments Yet",
+                                                    description = "Incoming prepaid UPI gateway records will appear here."
                                                 )
                                             }
                                         } else {
                                             items(payments, key = { it.id }) { pay ->
                                                 val linkedOrder = orderMap[pay.orderId]
-                                                val awaitingApproval = pay.status == "AWAITING_VERIFICATION" || pay.status == "AWAITING_GATEWAY_CONFIG"
+                                                val payStatus = pay.parsedStatus
+                                                val awaitingGateway = payStatus == PaymentStatus.CREATED || payStatus == PaymentStatus.PENDING
                                                 VayalxCard {
                                                     Row(
                                                         modifier = Modifier.fillMaxWidth(),
@@ -724,10 +759,12 @@ fun AdminPortalScreen(
                                                             modifier = Modifier.weight(1f)
                                                         )
                                                         VayalxStatusBadge(
-                                                            text = if (pay.status == "VERIFIED_PAID") "SPLIT PAID" else pay.status,
-                                                            tone = when (pay.status) {
-                                                                "VERIFIED_PAID" -> BadgeTone.VERIFIED
-                                                                "FAILED" -> BadgeTone.ERROR
+                                                            text = payStatus.labelEn,
+                                                            tone = when (payStatus) {
+                                                                PaymentStatus.CAPTURED -> BadgeTone.VERIFIED
+                                                                PaymentStatus.FAILED,
+                                                                PaymentStatus.REFUNDED,
+                                                                PaymentStatus.PARTIALLY_REFUNDED -> BadgeTone.ERROR
                                                                 else -> BadgeTone.PENDING
                                                             }
                                                         )
@@ -738,11 +775,12 @@ fun AdminPortalScreen(
                                                         val partnerRecipients = orderDeliveries.mapNotNull { d -> d.assignedPartnerId?.let { userMap[it] } }.distinctBy { it.userId }
                                                         Spacer(Modifier.height(10.dp))
                                                         SwiggyDashedDivider(Modifier.padding(vertical = 4.dp))
-                                                        VayalxKeyValueRow("Farmer Share (100%)", formatInr(linkedOrder.totalProductSubtotal))
-                                                        VayalxKeyValueRow("Delivery Partner Share", formatInr(linkedOrder.totalDeliveryAllocation))
+                                                        VayalxKeyValueRow("Farmer Allocation (100%)", formatInr(linkedOrder.totalProductSubtotal))
+                                                        VayalxKeyValueRow("Delivery Allocation (100%)", formatInr(linkedOrder.totalDeliveryAllocation))
+                                                        VayalxKeyValueRow("VAYALX Platform Fee (${linkedOrder.platformFeePercent}%)", formatInr(linkedOrder.platformFeeAmount))
                                                         if (!pay.payerInstrumentSummary.isNullOrBlank() || !pay.paymentMethod.isNullOrBlank()) {
                                                             VayalxKeyValueRow(
-                                                                label = "Payer Instrument",
+                                                                label = "UPI Instrument",
                                                                 value = pay.payerInstrumentSummary ?: pay.paymentMethod.orEmpty(),
                                                                 monoValue = false
                                                             )
@@ -755,7 +793,7 @@ fun AdminPortalScreen(
                                                             )
                                                         }
                                                         if (!pay.gatewayOrderId.isNullOrBlank()) {
-                                                            VayalxKeyValueRow("Gateway Ref", pay.gatewayOrderId)
+                                                            VayalxKeyValueRow("Gateway Order Ref", pay.gatewayOrderId)
                                                         }
                                                         if (farmerRecipients.isNotEmpty()) {
                                                             val summary = farmerRecipients.joinToString { f ->
@@ -778,19 +816,19 @@ fun AdminPortalScreen(
                                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                                         )
                                                     }
-                                                    if (awaitingApproval) {
+                                                    if (awaitingGateway) {
                                                         val payBusy = "pay_${pay.id}" in busyIds
                                                         Spacer(Modifier.height(14.dp))
                                                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                                             VayalxPrimaryButton(
-                                                                text = "Approve & Split",
+                                                                text = "Sync Gateway",
                                                                 loading = payBusy,
                                                                 enabled = !payBusy,
-                                                                onClick = { viewModel.approvePaymentAndSplit(pay) },
+                                                                onClick = { viewModel.syncPaymentGatewayStatus(pay) },
                                                                 modifier = Modifier.weight(1f)
                                                             )
                                                             VayalxSecondaryButton(
-                                                                text = "Reject",
+                                                                text = "Mark Failed",
                                                                 enabled = !payBusy,
                                                                 onClick = { viewModel.rejectPayment(pay) },
                                                                 modifier = Modifier.weight(1f)
@@ -803,12 +841,13 @@ fun AdminPortalScreen(
 
                                         item {
                                             Spacer(Modifier.height(6.dp))
-                                            VayalxSectionHeader("Split Payout Settlements", subtitle = "Farmer & Delivery Partner payouts after Admin approval")
+                                            VayalxSectionHeader("Party Settlement Transfers", subtitle = "Webhook-verified Farmer, Delivery Partner & Platform Fee ledger")
                                         }
                                         if (settlements.isEmpty()) {
-                                            item { VayalxEmptyState("No Settlements Yet", "Split settlements appear here after Administration approves customer payments.") }
+                                            item { VayalxEmptyState("No Transfers Yet", "Transfers appear here once an Administrator approves a settlement in Review Settlements.") }
                                         } else {
                                             items(settlements, key = { it.id }) { s ->
+                                                val sStatus = s.parsedStatus
                                                 VayalxCard {
                                                     Row(
                                                         modifier = Modifier.fillMaxWidth(),
@@ -820,7 +859,14 @@ fun AdminPortalScreen(
                                                             style = MaterialTheme.typography.titleSmall,
                                                             modifier = Modifier.weight(1f)
                                                         )
-                                                        VayalxStatusBadge(s.status, if (s.status == "COMPLETED") BadgeTone.VERIFIED else BadgeTone.PENDING)
+                                                        VayalxStatusBadge(
+                                                            text = sStatus.labelEn,
+                                                            tone = when (sStatus) {
+                                                                SettlementStatus.SETTLED -> BadgeTone.VERIFIED
+                                                                SettlementStatus.FAILED, SettlementStatus.REVERSED -> BadgeTone.ERROR
+                                                                else -> BadgeTone.PENDING
+                                                            }
+                                                        )
                                                     }
                                                     Spacer(Modifier.height(6.dp))
                                                     Text(
@@ -828,17 +874,6 @@ fun AdminPortalScreen(
                                                         style = MaterialTheme.typography.bodySmall,
                                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                                     )
-                                                    if (s.status == "PENDING") {
-                                                        val settleBusy = "settle_${s.id}" in busyIds
-                                                        Spacer(Modifier.height(12.dp))
-                                                        VayalxPrimaryButton(
-                                                            text = "Mark Completed",
-                                                            loading = settleBusy,
-                                                            enabled = !settleBusy,
-                                                            onClick = { viewModel.settlePayout(s) },
-                                                            modifier = Modifier.fillMaxWidth()
-                                                        )
-                                                    }
                                                 }
                                             }
                                         }
@@ -1094,27 +1129,59 @@ fun AdminPortalScreen(
                                     }
                                 }
 
-                                // 5. Payment Gateway & Quick Platform Actions
+                                // 5. VAYALX Platform Fee (1.0%–3.0%) & UPI Gateway Status
+                                item {
+                                    val pricingConfig by viewModel.pricingConfig.collectAsStateWithLifecycle()
+                                    val feeOptions = remember { listOf(1.0, 1.5, 2.0, 2.5, 3.0) }
+                                    val feeBusy = "platform_fee" in busyIds
+                                    VayalxCard {
+                                        Text("VAYALX Platform Fee (1% – 3%)", style = MaterialTheme.typography.titleMedium)
+                                        Spacer(Modifier.height(4.dp))
+                                        Text(
+                                            text = "Added to customer checkout on top of product subtotal. Never deducted from Farmer or Delivery Partner earnings.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        Spacer(Modifier.height(10.dp))
+                                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            items(feeOptions) { rate ->
+                                                FilterChip(
+                                                    selected = pricingConfig.clampedFeePercent == rate,
+                                                    enabled = !feeBusy,
+                                                    onClick = { viewModel.updatePlatformFeePercent(rate) },
+                                                    label = { Text("$rate%") },
+                                                    modifier = Modifier.testTag("admin_fee_chip_${rate.toString().replace('.', '_')}")
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
                                 item {
                                     VayalxCard {
-                                        Text("4-Party Payment Gateway", style = MaterialTheme.typography.titleMedium)
+                                        Text("UPI-Only Payment Gateway & Route", style = MaterialTheme.typography.titleMedium)
                                         Spacer(Modifier.height(8.dp))
+                                        VayalxKeyValueRow(
+                                            label = "Payment Policy",
+                                            value = "Prepaid UPI Only",
+                                            monoValue = false
+                                        )
                                         VayalxKeyValueRow(
                                             label = "Razorpay Key ID",
                                             value = if (paymentStatus.keyIdConfigured) "Configured" else "Not Set",
                                             monoValue = false
                                         )
                                         VayalxKeyValueRow(
-                                            label = "Escrow Backend API",
-                                            value = if (paymentStatus.backendUrlConfigured) "Connected" else "Manual Admin Escrow",
+                                            label = "Route Settlement Backend",
+                                            value = if (paymentStatus.backendUrlConfigured) "Connected" else "Not Connected",
                                             monoValue = false
                                         )
                                         Spacer(Modifier.height(4.dp))
                                         Text(
                                             text = if (paymentStatus.isFullyConfigured) {
-                                                "Live Razorpay gateway and server escrow split API are active."
+                                                "Live Razorpay UPI gateway and Route webhook settlement backend are connected."
                                             } else {
-                                                "Add ${paymentStatus.missingItemsDescription} in AI Studio Secrets for automated live settlement; Admin manual escrow approval remains active."
+                                                "Configure ${paymentStatus.missingItemsDescription} in AI Studio Secrets for live UPI capture verification and Razorpay Route transfer webhooks."
                                             },
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant

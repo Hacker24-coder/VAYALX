@@ -9,10 +9,12 @@ import com.example.domain.model.DeliveryAssignment
 import com.example.domain.model.GovernmentScheme
 import com.example.domain.model.OrderRecord
 import com.example.domain.model.PaymentRecord
+import com.example.domain.model.PlatformPricingConfig
 import com.example.domain.model.Product
 import com.example.domain.model.ProductStatus
 import com.example.domain.model.RefundRecord
 import com.example.domain.model.SettlementRecord
+import com.example.domain.model.SettlementReviewRequest
 import com.example.domain.model.UserAccount
 import com.example.domain.model.VerificationStatus
 import com.google.firebase.firestore.FirebaseFirestoreException
@@ -45,9 +47,18 @@ class AdminViewModel(
     val payments: StateFlow<List<PaymentRecord>> = repository.observeAllPaymentsAdmin().safeState()
     val refunds: StateFlow<List<RefundRecord>> = repository.observeAllRefundsAdmin().safeState()
     val settlements: StateFlow<List<SettlementRecord>> = repository.observeAllSettlementsAdmin().safeState()
+    val settlementRequests: StateFlow<List<SettlementReviewRequest>> = repository.observeAllSettlementRequestsAdmin().safeState()
     val complaints: StateFlow<List<ComplaintRecord>> = repository.observeAllComplaintsAdmin().safeState()
     val schemes: StateFlow<List<GovernmentScheme>> = repository.observeGovernmentSchemes().safeState()
     val auditLogs: StateFlow<List<AuditLogRecord>> = repository.observeAuditLogsAdmin().safeState()
+
+    val pricingConfig: StateFlow<PlatformPricingConfig> = repository.observePlatformPricingConfig()
+        .catch { e ->
+            val fsErr = generateSequence(e) { it.cause }.filterIsInstance<FirebaseFirestoreException>().firstOrNull()
+            if (fsErr == null && e is CancellationException) throw e
+            emit(PlatformPricingConfig())
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), PlatformPricingConfig())
 
     private val _busyIds = MutableStateFlow<Set<String>>(emptySet())
     val busyIds: StateFlow<Set<String>> = _busyIds.asStateFlow()
@@ -83,16 +94,16 @@ class AdminViewModel(
         }
     }
 
-    fun approvePaymentAndSplit(payment: PaymentRecord) {
+    fun syncPaymentGatewayStatus(payment: PaymentRecord) {
         val key = "pay_${payment.id}"
         if (key in _busyIds.value) return
         viewModelScope.launch {
             _busyIds.value = _busyIds.value + key
-            val res = repository.adminApprovePaymentAndSplitPayout(adminEmail, payment)
+            val res = repository.adminSyncPaymentGatewayStatus(adminEmail, payment)
             _busyIds.value = _busyIds.value - key
             _message.value = res.fold(
-                onSuccess = { "Payment ₹${payment.amount} approved and split to Farmer & Delivery Partner." },
-                onFailure = { it.message ?: "Payment approval failed." }
+                onSuccess = { msg -> msg },
+                onFailure = { it.message ?: "Gateway status sync failed." }
             )
         }
     }
@@ -105,8 +116,78 @@ class AdminViewModel(
             val res = repository.adminRejectPayment(adminEmail, payment)
             _busyIds.value = _busyIds.value - key
             _message.value = res.fold(
-                onSuccess = { "Payment ₹${payment.amount} marked FAILED (funds withheld)." },
+                onSuccess = { "Payment ₹${payment.amount} marked FAILED and order cancelled." },
                 onFailure = { it.message ?: "Payment rejection failed." }
+            )
+        }
+    }
+
+    fun verifyDeliveryCompletion(order: OrderRecord) {
+        val key = "deliv_verify_${order.id}"
+        if (key in _busyIds.value) return
+        viewModelScope.launch {
+            _busyIds.value = _busyIds.value + key
+            val res = repository.adminVerifyDeliveryCompletion(adminEmail, order)
+            _busyIds.value = _busyIds.value - key
+            _message.value = res.fold(
+                onSuccess = { "Delivery verified for Order #${order.id.take(8)}. Settlement ready for review." },
+                onFailure = { it.message ?: "Could not verify delivery completion." }
+            )
+        }
+    }
+
+    fun approveSettlementRelease(request: SettlementReviewRequest, reason: String) {
+        val key = "settle_req_${request.orderId}"
+        if (key in _busyIds.value) return
+        viewModelScope.launch {
+            _busyIds.value = _busyIds.value + key
+            val res = repository.adminApproveSettlementRelease(adminEmail, request, reason)
+            _busyIds.value = _busyIds.value - key
+            _message.value = res.fold(
+                onSuccess = { msg -> msg },
+                onFailure = { it.message ?: "Settlement approval blocked." }
+            )
+        }
+    }
+
+    fun rejectSettlementRelease(request: SettlementReviewRequest, reason: String) {
+        val key = "settle_req_${request.orderId}"
+        if (key in _busyIds.value) return
+        viewModelScope.launch {
+            _busyIds.value = _busyIds.value + key
+            val res = repository.adminRejectSettlementRelease(adminEmail, request, reason)
+            _busyIds.value = _busyIds.value - key
+            _message.value = res.fold(
+                onSuccess = { "Settlement rejected and reversed for Order #${request.orderId.take(8)}." },
+                onFailure = { it.message ?: "Settlement rejection failed." }
+            )
+        }
+    }
+
+    fun syncSettlementTransferStatus(request: SettlementReviewRequest) {
+        val key = "settle_sync_${request.orderId}"
+        if (key in _busyIds.value) return
+        viewModelScope.launch {
+            _busyIds.value = _busyIds.value + key
+            val res = repository.adminSyncSettlementTransferStatus(adminEmail, request)
+            _busyIds.value = _busyIds.value - key
+            _message.value = res.fold(
+                onSuccess = { msg -> msg },
+                onFailure = { it.message ?: "Transfer webhook sync failed." }
+            )
+        }
+    }
+
+    fun updatePlatformFeePercent(percent: Double) {
+        val key = "platform_fee"
+        if (key in _busyIds.value) return
+        viewModelScope.launch {
+            _busyIds.value = _busyIds.value + key
+            val res = repository.adminUpdatePlatformFeePercent(adminEmail, percent)
+            _busyIds.value = _busyIds.value - key
+            _message.value = res.fold(
+                onSuccess = { "VAYALX Platform Fee updated to $percent%." },
+                onFailure = { it.message ?: "Failed to update platform fee." }
             )
         }
     }
@@ -121,20 +202,6 @@ class AdminViewModel(
             _message.value = res.fold(
                 onSuccess = { "Product ${product.name} updated (${status.name})." },
                 onFailure = { it.message ?: "Moderation failed." }
-            )
-        }
-    }
-
-    fun settlePayout(settlement: SettlementRecord) {
-        val key = "settle_${settlement.id}"
-        if (key in _busyIds.value) return
-        viewModelScope.launch {
-            _busyIds.value = _busyIds.value + key
-            val res = repository.adminSettlePayout(adminEmail, settlement)
-            _busyIds.value = _busyIds.value - key
-            _message.value = res.fold(
-                onSuccess = { "Settlement ₹${settlement.amount} marked COMPLETED." },
-                onFailure = { it.message ?: "Settlement update failed." }
             )
         }
     }

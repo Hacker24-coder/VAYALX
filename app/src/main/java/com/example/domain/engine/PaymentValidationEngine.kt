@@ -1,15 +1,19 @@
 package com.example.domain.engine
 
-import java.util.Calendar
-
+/**
+ * VAYALX Pilot Payment Policy:
+ * Strict prepaid UPI payments ONLY through the configured payment gateway.
+ * Cash on Delivery, Pay on Delivery, Debit/Credit Cards, and Net Banking are completely disabled.
+ */
 enum class PaymentMethodType(val apiValue: String, val label: String) {
-    UPI("UPI", "UPI ID"),
-    CARD("CARD", "Debit / Credit Card"),
-    NET_BANKING("NET_BANKING", "Net Banking");
+    UPI("UPI", "UPI (Prepaid Only)");
 
     companion object {
-        fun fromString(raw: String?): PaymentMethodType =
-            entries.firstOrNull { it.apiValue.equals(raw, ignoreCase = true) } ?: UPI
+        fun fromStringOrNull(raw: String?): PaymentMethodType? =
+            entries.firstOrNull { it.apiValue.equals(raw?.trim(), ignoreCase = true) }
+
+        fun isMethodAllowedForPilot(raw: String?): Boolean =
+            fromStringOrNull(raw) == UPI
     }
 }
 
@@ -32,34 +36,19 @@ val SUPPORTED_INDIAN_BANKS: List<String> = listOf(
 )
 
 /**
- * In-memory checkout payment input.
- * SECURITY: Full cardNumber and cvv MUST NEVER be written to Firestore, logs, or SharedPreferences.
- * Only [toSafeMaskedSummary] (e.g., "VISA •••• 4242" or "UPI · name@okicici") may be persisted.
+ * In-memory checkout UPI payment input.
+ * Policy:
+ * - Strictly UPI only (no Cash on Delivery, no Cards, no Net Banking).
+ * - No manual payment references or payment screenshots are accepted as proof of payment.
+ * - Gateway confirmation is mandatory before an order becomes paid and confirmed.
  */
 data class CustomerCheckoutPaymentDetails(
-    val method: PaymentMethodType,
+    val method: PaymentMethodType = PaymentMethodType.UPI,
     val upiId: String = "",
-    val cardHolderName: String = "",
-    val cardNumber: String = "",
-    val expiryMonth: String = "",
-    val expiryYear: String = "",
-    val cvv: String = "",
-    val netBankingBank: String = "",
-    val netBankingHolderName: String = "",
     val billingPhone: String = "",
-    val billingEmail: String = "",
-    val externalTransactionRef: String = ""
+    val billingEmail: String = ""
 ) {
-    fun toSafeMaskedSummary(): String = when (method) {
-        PaymentMethodType.UPI -> "UPI · ${upiId.trim().lowercase()}"
-        PaymentMethodType.CARD -> {
-            val digits = cardNumber.filter { it.isDigit() }
-            val network = PaymentValidationEngine.detectCardNetwork(digits)
-            val last4 = digits.takeLast(4).padStart(4, '*')
-            "$network •••• $last4 (${cardHolderName.trim().take(24)})"
-        }
-        PaymentMethodType.NET_BANKING -> "Net Banking · ${netBankingBank.trim()} (${netBankingHolderName.trim().take(24)})"
-    }
+    fun toSafeMaskedSummary(): String = "UPI · ${upiId.trim().lowercase()}"
 }
 
 data class PayoutBankDetailsInput(
@@ -86,6 +75,17 @@ object PaymentValidationEngine {
     private val EMAIL_REGEX = Regex("^[A-Za-z0-9+_.-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$")
     private val NAME_REGEX = Regex("^[A-Za-z][A-Za-z .'-]{1,79}$")
 
+    private val DISALLOWED_METHOD_TOKENS = setOf(
+        "COD", "CASH", "CASH_ON_DELIVERY", "PAY_ON_DELIVERY",
+        "CARD", "DEBIT_CARD", "CREDIT_CARD", "NET_BANKING", "NETBANKING", "WALLET"
+    )
+
+    fun isPaymentMethodPermitted(rawMethod: String?): Boolean {
+        val normalized = rawMethod?.trim()?.uppercase().orEmpty()
+        if (normalized in DISALLOWED_METHOD_TOKENS) return false
+        return normalized == PaymentMethodType.UPI.apiValue
+    }
+
     fun isValidUpiId(raw: String): Boolean = UPI_REGEX.matches(raw.trim())
 
     fun isValidIfsc(raw: String): Boolean = IFSC_REGEX.matches(raw.trim().uppercase())
@@ -111,97 +111,22 @@ object PaymentValidationEngine {
         return "•••• ${digits.takeLast(4)}"
     }
 
-    fun detectCardNetwork(rawCardNumber: String): String {
-        val digits = rawCardNumber.filter { it.isDigit() }
-        return when {
-            digits.startsWith("4") -> "VISA"
-            digits.startsWith("34") || digits.startsWith("37") -> "AMEX"
-            digits.startsWith("60") || digits.startsWith("65") || digits.startsWith("81") || digits.startsWith("82") -> "RUPAY"
-            digits.take(2).toIntOrNull() in 51..55 || digits.take(4).toIntOrNull() in 2221..2720 -> "MASTERCARD"
-            else -> "CARD"
-        }
-    }
-
-    fun isValidLuhn(rawCardNumber: String): Boolean {
-        val digits = rawCardNumber.filter { it.isDigit() }
-        if (digits.length !in 13..19) return false
-        if (digits.all { it == digits.first() }) return false
-        var sum = 0
-        var alternate = false
-        for (i in digits.length - 1 downTo 0) {
-            var n = digits[i] - '0'
-            if (alternate) {
-                n *= 2
-                if (n > 9) n -= 9
-            }
-            sum += n
-            alternate = !alternate
-        }
-        return sum % 10 == 0
-    }
-
-    fun isCardExpiryValid(
-        monthRaw: String,
-        yearRaw: String,
-        currentYear: Int = Calendar.getInstance().get(Calendar.YEAR),
-        currentMonth: Int = Calendar.getInstance().get(Calendar.MONTH) + 1
-    ): Boolean {
-        val month = monthRaw.trim().toIntOrNull() ?: return false
-        if (month !in 1..12) return false
-        val parsedYear = yearRaw.trim().toIntOrNull() ?: return false
-        val fullYear = if (yearRaw.trim().length == 2) 2000 + parsedYear else parsedYear
-        if (fullYear < currentYear || fullYear > currentYear + 25) return false
-        if (fullYear == currentYear && month < currentMonth) return false
-        return true
-    }
-
     fun validateCustomerCheckoutPayment(
-        details: CustomerCheckoutPaymentDetails,
-        currentYear: Int = Calendar.getInstance().get(Calendar.YEAR),
-        currentMonth: Int = Calendar.getInstance().get(Calendar.MONTH) + 1
+        details: CustomerCheckoutPaymentDetails
     ): ValidationOutcome {
         val errors = linkedMapOf<String, String>()
 
+        if (!isPaymentMethodPermitted(details.method.apiValue)) {
+            errors["method"] = "Only prepaid UPI payments through the configured payment gateway are accepted. Cash on Delivery, cards, and net banking are disabled."
+        }
+        if (!isValidUpiId(details.upiId)) {
+            errors["upiId"] = "Enter a valid UPI ID (e.g., name@okicici or 9876543210@ybl)."
+        }
         if (!isValidIndianMobile(details.billingPhone)) {
             errors["billingPhone"] = "Enter a valid 10-digit Indian mobile number for payment receipt."
         }
         if (!isValidEmail(details.billingEmail)) {
             errors["billingEmail"] = "Enter a valid email address for payment receipt."
-        }
-
-        when (details.method) {
-            PaymentMethodType.UPI -> {
-                if (!isValidUpiId(details.upiId)) {
-                    errors["upiId"] = "Enter a valid UPI ID (e.g., name@okicici or 9876543210@ybl)."
-                }
-            }
-
-            PaymentMethodType.CARD -> {
-                if (!isValidHolderName(details.cardHolderName)) {
-                    errors["cardHolderName"] = "Enter the full cardholder name (letters only, at least 2 characters)."
-                }
-                val digits = details.cardNumber.filter { it.isDigit() }
-                if (!isValidLuhn(digits)) {
-                    errors["cardNumber"] = "Enter a valid 13–19 digit debit/credit card number."
-                }
-                if (!isCardExpiryValid(details.expiryMonth, details.expiryYear, currentYear, currentMonth)) {
-                    errors["expiry"] = "Enter a valid non-expired card expiry (MM / YY)."
-                }
-                val expectedCvvLen = if (detectCardNetwork(digits) == "AMEX") 4 else 3
-                val cvvDigits = details.cvv.filter { it.isDigit() }
-                if (cvvDigits.length != expectedCvvLen) {
-                    errors["cvv"] = "Enter a valid $expectedCvvLen-digit CVV security code."
-                }
-            }
-
-            PaymentMethodType.NET_BANKING -> {
-                if (details.netBankingBank.trim().length < 2) {
-                    errors["netBankingBank"] = "Select your bank for Net Banking payment."
-                }
-                if (!isValidHolderName(details.netBankingHolderName)) {
-                    errors["netBankingHolderName"] = "Enter the bank account holder name (at least 2 characters)."
-                }
-            }
         }
 
         return ValidationOutcome(errors)

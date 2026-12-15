@@ -65,12 +65,28 @@ enum class ProductStatus {
     }
 }
 
-enum class OrderStatus {
-    PLACED, CONFIRMED, IN_PROGRESS, COMPLETED, CANCELLED;
+enum class OrderStatus(val labelEn: String) {
+    AWAITING_FARMER("Awaiting Farmer"),
+    ACCEPTED("Accepted"),
+    PREPARING("Preparing"),
+    AWAITING_PICKUP("Awaiting Pickup"),
+    OUT_FOR_DELIVERY("Out for Delivery"),
+    DELIVERED("Delivered"),
+    CANCELLED("Cancelled"),
+    DISPUTED("Disputed");
 
     companion object {
-        fun fromString(raw: String?): OrderStatus =
-            entries.firstOrNull { it.name == raw } ?: PLACED
+        fun fromString(raw: String?): OrderStatus = when (raw?.trim()?.uppercase()) {
+            "AWAITING_FARMER", "PLACED" -> AWAITING_FARMER
+            "ACCEPTED", "CONFIRMED" -> ACCEPTED
+            "PREPARING", "IN_PROGRESS" -> PREPARING
+            "AWAITING_PICKUP", "READY_FOR_PICKUP" -> AWAITING_PICKUP
+            "OUT_FOR_DELIVERY" -> OUT_FOR_DELIVERY
+            "DELIVERED", "COMPLETED" -> DELIVERED
+            "CANCELLED" -> CANCELLED
+            "DISPUTED" -> DISPUTED
+            else -> AWAITING_FARMER
+        }
     }
 }
 
@@ -102,17 +118,57 @@ enum class DeliveryStatus(val stepIndex: Int, val labelEn: String, val labelTa: 
     }
 }
 
-enum class PaymentStatus {
-    AWAITING_GATEWAY_CONFIG,
-    AWAITING_VERIFICATION,
-    VERIFIED_PAID,
-    FAILED,
-    REFUND_REQUESTED,
-    REFUNDED;
+enum class PaymentStatus(val labelEn: String) {
+    CREATED("Created"),
+    PENDING("Pending"),
+    CAPTURED("Captured"),
+    FAILED("Failed"),
+    REFUNDED("Refunded"),
+    PARTIALLY_REFUNDED("Partially Refunded");
+
+    val isPaidConfirmed: Boolean get() = this == CAPTURED
 
     companion object {
-        fun fromString(raw: String?): PaymentStatus =
-            entries.firstOrNull { it.name == raw } ?: AWAITING_VERIFICATION
+        fun fromString(raw: String?): PaymentStatus = when (raw?.trim()?.uppercase()) {
+            "CREATED", "AWAITING_GATEWAY_CONFIG" -> CREATED
+            "PENDING", "AWAITING_VERIFICATION", "REFUND_REQUESTED" -> PENDING
+            "CAPTURED", "VERIFIED_PAID" -> CAPTURED
+            "FAILED" -> FAILED
+            "REFUNDED" -> REFUNDED
+            "PARTIALLY_REFUNDED" -> PARTIALLY_REFUNDED
+            else -> CREATED
+        }
+    }
+}
+
+enum class SettlementStatus(val labelEn: String) {
+    NOT_ELIGIBLE("Not Eligible"),
+    AWAITING_ADMIN_REVIEW("Awaiting Admin Review"),
+    APPROVED("Approved"),
+    TRANSFER_INITIATED("Transfer Initiated"),
+    TRANSFER_PENDING("Transfer Pending"),
+    SETTLED("Settled"),
+    FAILED("Failed"),
+    REVERSED("Reversed");
+
+    val isAlreadyApprovedOrDisbursing: Boolean
+        get() = this == APPROVED ||
+            this == TRANSFER_INITIATED ||
+            this == TRANSFER_PENDING ||
+            this == SETTLED
+
+    companion object {
+        fun fromString(raw: String?): SettlementStatus = when (raw?.trim()?.uppercase()) {
+            "NOT_ELIGIBLE" -> NOT_ELIGIBLE
+            "AWAITING_ADMIN_REVIEW", "PENDING" -> AWAITING_ADMIN_REVIEW
+            "APPROVED" -> APPROVED
+            "TRANSFER_INITIATED" -> TRANSFER_INITIATED
+            "TRANSFER_PENDING" -> TRANSFER_PENDING
+            "SETTLED", "COMPLETED" -> SETTLED
+            "FAILED" -> FAILED
+            "REVERSED" -> REVERSED
+            else -> NOT_ELIGIBLE
+        }
     }
 }
 
@@ -262,6 +318,18 @@ data class CartItem(
 
 @Keep
 @IgnoreExtraProperties
+data class PlatformPricingConfig(
+    @DocumentId val id: String = "pricing",
+    val platformFeePercent: Double = 2.0,
+    val updatedByAdminEmail: String? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    val clampedFeePercent: Double
+        get() = platformFeePercent.coerceIn(1.0, 3.0)
+}
+
+@Keep
+@IgnoreExtraProperties
 data class OrderRecord(
     @DocumentId val id: String = "",
     val customerId: String = "",
@@ -273,15 +341,23 @@ data class OrderRecord(
     val farmerIds: List<String> = emptyList(),
     val totalProductSubtotal: Double = 0.0,
     val totalDeliveryAllocation: Double = 0.0,
+    val platformFeePercent: Double = 2.0,
+    val platformFeeAmount: Double = 0.0,
     val grandTotal: Double = 0.0,
-    val paymentStatus: String = PaymentStatus.AWAITING_GATEWAY_CONFIG.name,
-    val orderStatus: String = OrderStatus.PLACED.name,
+    val paymentStatus: String = PaymentStatus.CREATED.name,
+    val orderStatus: String = OrderStatus.AWAITING_FARMER.name,
+    val settlementStatus: String = SettlementStatus.NOT_ELIGIBLE.name,
+    val customerReceiptConfirmed: Boolean = false,
+    val deliveryVerifiedByAdmin: Boolean = false,
+    val disputeStatus: String = "NONE",
     val cancellationReason: String? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
     val parsedPaymentStatus: PaymentStatus get() = PaymentStatus.fromString(paymentStatus)
     val parsedOrderStatus: OrderStatus get() = OrderStatus.fromString(orderStatus)
+    val parsedSettlementStatus: SettlementStatus get() = SettlementStatus.fromString(settlementStatus)
+    val isReceiptVerified: Boolean get() = customerReceiptConfirmed || deliveryVerifiedByAdmin
     val confirmedDeliveryCoord: GeoPointCoord?
         get() = if (deliveryLatitude != null && deliveryLongitude != null) {
             GeoPointCoord(deliveryLatitude, deliveryLongitude).takeIf { it.isValid() }
@@ -308,6 +384,8 @@ data class FarmerOrderGroup(
     val appliedRatePerKg: Double = 0.5,
     val deliveryAllocation: Double = 0.5,
     val productSubtotal: Double = 0.0,
+    val platformFeePercent: Double = 2.0,
+    val platformFeeAmount: Double = 0.0,
     val groupStatus: String = FarmerGroupStatus.PENDING.name,
     val deliveryAssignmentId: String? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
@@ -411,15 +489,19 @@ data class PaymentRecord(
     val gatewayProvider: String = "RAZORPAY",
     val gatewayOrderId: String? = null,
     val gatewayPaymentId: String? = null,
-    val paymentMethod: String? = null,
+    val paymentMethod: String = "UPI",
     val payerInstrumentSummary: String? = null,
     val billingPhone: String? = null,
     val billingEmail: String? = null,
-    val status: String = PaymentStatus.AWAITING_GATEWAY_CONFIG.name,
+    val gatewaySignatureVerified: Boolean = false,
+    val webhookEventId: String? = null,
+    val status: String = PaymentStatus.CREATED.name,
     val verificationNote: String? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
-)
+) {
+    val parsedStatus: PaymentStatus get() = PaymentStatus.fromString(status)
+}
 
 @Keep
 @IgnoreExtraProperties
@@ -431,9 +513,49 @@ data class RefundRecord(
     val amount: Double = 0.0,
     val reason: String = "",
     val status: String = "REQUESTED",
+    val gatewayRefundId: String? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
+
+@Keep
+@IgnoreExtraProperties
+data class SettlementReviewRequest(
+    @DocumentId val id: String = "",
+    val orderId: String = "",
+    val paymentId: String = "",
+    val customerId: String = "",
+    val customerName: String = "",
+    val farmerIds: List<String> = emptyList(),
+    val deliveryPartnerIds: List<String> = emptyList(),
+    val paymentStatus: String = PaymentStatus.CREATED.name,
+    val orderStatus: String = OrderStatus.AWAITING_FARMER.name,
+    val deliveryStatus: String = DeliveryStatus.WAITING_FOR_ASSIGNMENT.name,
+    val customerReceiptConfirmed: Boolean = false,
+    val deliveryVerifiedByAdmin: Boolean = false,
+    val refundDisputeStatus: String = "NONE",
+    val farmerAllocation: Double = 0.0,
+    val deliveryAllocation: Double = 0.0,
+    val platformFeePercent: Double = 2.0,
+    val platformFeeAmount: Double = 0.0,
+    val grandTotal: Double = 0.0,
+    val settlementStatus: String = SettlementStatus.NOT_ELIGIBLE.name,
+    val transferStatus: String = SettlementStatus.NOT_ELIGIBLE.name,
+    val gatewayTransferId: String? = null,
+    val idempotencyKey: String = "",
+    val reviewedByAdminEmail: String? = null,
+    val decisionReason: String? = null,
+    val providerNote: String? = null,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    val parsedPaymentStatus: PaymentStatus get() = PaymentStatus.fromString(paymentStatus)
+    val parsedOrderStatus: OrderStatus get() = OrderStatus.fromString(orderStatus)
+    val parsedDeliveryStatus: DeliveryStatus get() = DeliveryStatus.fromString(deliveryStatus)
+    val parsedSettlementStatus: SettlementStatus get() = SettlementStatus.fromString(settlementStatus)
+    val parsedTransferStatus: SettlementStatus get() = SettlementStatus.fromString(transferStatus)
+    val isReceiptVerified: Boolean get() = customerReceiptConfirmed || deliveryVerifiedByAdmin
+}
 
 @Keep
 @IgnoreExtraProperties
@@ -444,11 +566,15 @@ data class SettlementRecord(
     val recipientId: String = "",
     val recipientRole: String = UserRole.FARMER.name,
     val amount: Double = 0.0,
-    val status: String = "PENDING",
+    val status: String = SettlementStatus.NOT_ELIGIBLE.name,
+    val gatewayTransferId: String? = null,
+    val decisionReason: String? = null,
     val referenceNote: String? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
-)
+) {
+    val parsedStatus: SettlementStatus get() = SettlementStatus.fromString(status)
+}
 
 @Keep
 @IgnoreExtraProperties

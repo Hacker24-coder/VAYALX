@@ -468,7 +468,13 @@ fun DeliveryPortalScreen(
                                                     )
                                                     Spacer(Modifier.height(10.dp))
                                                     SwiggyDashedDivider(Modifier.padding(vertical = 4.dp))
-                                                    VayalxKeyValueRow("Load & Delivery Fee", "${job.totalKg} kg · ${formatInr(job.deliveryAllocation)}", emphasized = true)
+                                                    VayalxKeyValueRow("Load & Delivery Fee (100%)", "${job.totalKg} kg · ${formatInr(job.deliveryAllocation)}", emphasized = true)
+                                                    Spacer(Modifier.height(6.dp))
+                                                    Text(
+                                                        text = "PREPAID UPI ORDER — Do NOT collect any payment from the customer.",
+                                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                                        color = MaterialTheme.colorScheme.primary
+                                                    )
 
                                                     if (job.timeline.isNotEmpty()) {
                                                         SwiggyDashedDivider(Modifier.padding(vertical = 8.dp))
@@ -555,8 +561,14 @@ fun DeliveryPortalScreen(
                             val list = (myDeliveriesState as? UiState.Success)?.data ?: emptyList()
                             val completed = list.filter { it.parsedStatus == DeliveryStatus.DELIVERED }
                             val totalEarned = completed.sumOf { it.deliveryAllocation }
-                            val pendingPayout = settlements.filter { it.status == "PENDING" }.sumOf { it.amount }
-                            val completedPayout = settlements.filter { it.status == "COMPLETED" }.sumOf { it.amount }
+                            val pendingPayout = settlements.filter {
+                                it.parsedStatus != com.example.domain.model.SettlementStatus.SETTLED &&
+                                    it.parsedStatus != com.example.domain.model.SettlementStatus.REVERSED &&
+                                    it.parsedStatus != com.example.domain.model.SettlementStatus.FAILED
+                            }.sumOf { it.amount }
+                            val completedPayout = settlements.filter {
+                                it.parsedStatus == com.example.domain.model.SettlementStatus.SETTLED
+                            }.sumOf { it.amount }
 
                             LazyColumn(
                                 contentPadding = PaddingValues(16.dp),
@@ -566,10 +578,10 @@ fun DeliveryPortalScreen(
                                     SwiggyInvertedHeroCard(
                                         eyebrow = "DELIVERY EXECUTIVE EARNINGS",
                                         headline = formatInr(totalEarned),
-                                        subtitle = "${completed.size} completed farm-to-door deliveries",
+                                        subtitle = "${completed.size} completed deliveries · 100% delivery fee (zero platform fee deduction)",
                                         metrics = listOf(
-                                            SwiggyHeroMetric("Paid Out", formatInr(completedPayout)),
-                                            SwiggyHeroMetric("Pending", formatInr(pendingPayout)),
+                                            SwiggyHeroMetric("Settled", formatInr(completedPayout)),
+                                            SwiggyHeroMetric("In Review", formatInr(pendingPayout)),
                                             SwiggyHeroMetric("Trips", "${list.size}")
                                         )
                                     )
@@ -587,7 +599,7 @@ fun DeliveryPortalScreen(
                                                     text = if (account.hasBankDetails) {
                                                         "${account.bankName} · ${account.maskedBankAccount} · ${account.bankIfscCode}"
                                                     } else {
-                                                        "Compulsory bank account details required to receive Admin-approved delivery payouts."
+                                                        "Compulsory bank account details required to receive Admin-approved delivery settlements."
                                                     },
                                                     style = MaterialTheme.typography.bodySmall,
                                                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -613,14 +625,14 @@ fun DeliveryPortalScreen(
                                 }
                                 item {
                                     VayalxCard {
-                                        Text("Settlement Ledger", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
+                                        Text("Controlled Settlement Ledger", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
                                         Spacer(Modifier.height(8.dp))
-                                        VayalxKeyValueRow("Completed Payouts", formatInr(completedPayout))
-                                        VayalxKeyValueRow("Pending Settlements", formatInr(pendingPayout))
+                                        VayalxKeyValueRow("Settled Transfers", formatInr(completedPayout))
+                                        VayalxKeyValueRow("Awaiting Approval / Transfer", formatInr(pendingPayout))
                                         if (settlements.isNotEmpty()) {
                                             SwiggyDashedDivider(Modifier.padding(vertical = 8.dp))
                                             settlements.forEach { s ->
-                                                VayalxKeyValueRow("Order #${s.orderId.take(8)} (${s.status})", formatInr(s.amount))
+                                                VayalxKeyValueRow("Order #${s.orderId.take(8)} (${s.parsedStatus.labelEn})", formatInr(s.amount))
                                             }
                                         }
                                     }
